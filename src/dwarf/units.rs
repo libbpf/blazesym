@@ -505,6 +505,7 @@ mod tests {
     use test::Bencher;
 
     use test_log::test;
+    use test_tag::tag;
 
     use crate::dwarf::reader;
     use crate::elf::ElfParser;
@@ -557,6 +558,7 @@ mod tests {
 
     /// Check that we can parse DWARF from an `ET_REL` (relocatable)
     /// object file by applying ELF relocations during section loading.
+    #[tag(bit32)]
     #[test]
     fn function_and_line_parsing_relocatable() {
         fn test(obj_file: &str) {
@@ -591,7 +593,8 @@ mod tests {
         }
 
         test("test-stable-addrs.o");
-        test("test-stable-addrs-32.o");
+        #[cfg(target_pointer_width = "32")]
+        let () = test("test-stable-addrs-32.o");
     }
 
     /// Check that we fail to find any data for an address not
