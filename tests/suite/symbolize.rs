@@ -238,7 +238,7 @@ fn symbolize_error_on_non_existent_source() {
 }
 
 /// Check that we can symbolize an address using ELF, DWARF, and GSYM.
-#[tag(other_os)]
+#[tag(other_os, bit32)]
 #[test]
 fn symbolize_elf_dwarf_gsym() {
     fn test(src: Source, has_code_info: bool) {
@@ -299,6 +299,7 @@ fn symbolize_elf_dwarf_gsym() {
     for file in [
         "test-stable-addrs-no-dwarf.bin",
         "test-stable-addrs-stripped-with-link-to-elf-only.bin",
+        #[cfg(target_pointer_width = "32")]
         "test-stable-addrs-32-no-dwarf.bin",
     ] {
         let path = Path::new(&env!("CARGO_MANIFEST_DIR"))

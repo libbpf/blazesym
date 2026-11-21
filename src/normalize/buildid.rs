@@ -132,7 +132,7 @@ mod tests {
 
     /// Check that we can read a binary's build ID based on the ELF section name
     /// as well as ELF section type.
-    #[tag(other_os)]
+    #[tag(other_os, bit32)]
     #[test]
     fn build_id_reading_from_name_and_notes() {
         fn test(file: &str, f: fn(&ElfParser) -> Result<Option<BuildId>>) {
@@ -147,7 +147,8 @@ mod tests {
         }
 
         test("libtest-so.so", read_build_id);
-        test("libtest-so-32.so", read_build_id);
+        #[cfg(target_pointer_width = "32")]
+        let () = test("libtest-so-32.so", read_build_id);
     }
 
     /// Make sure that we report an error instead of panicking when an ELF

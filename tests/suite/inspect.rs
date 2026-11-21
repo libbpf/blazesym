@@ -15,6 +15,7 @@ use blazesym::symbolize;
 use blazesym::SymType;
 
 use test_log::test;
+use test_tag::tag;
 
 
 /// Check that we can look up an address.
@@ -180,6 +181,7 @@ fn read_4bytes_at(path: &Path, offset: u64) -> [u8; 4] {
 
 
 /// Check that we can correctly retrieve the file offset in an ELF file.
+#[tag(bit32)]
 #[test]
 fn inspect_elf_file_offset() {
     fn test(file: &str) {
@@ -206,6 +208,7 @@ fn inspect_elf_file_offset() {
 
     for file in [
         "test-stable-addrs-no-dwarf.bin",
+        #[cfg(target_pointer_width = "32")]
         "test-stable-addrs-32-no-dwarf.bin",
         "test-stable-addrs-lto.bin",
     ] {

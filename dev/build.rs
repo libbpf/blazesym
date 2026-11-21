@@ -667,7 +667,6 @@ fn prepare_test_files() {
     println!("cargo:rerun-if-changed={}", dwp.display());
 
     cc_test_so("libtest-so.so", &["-Wl,--build-id=sha1"]);
-    cc_test_so("libtest-so-32.so", &["-m32", "-Wl,--build-id=sha1"]);
     cc_test_so(
         "libtest-so-no-separate-code.so",
         &["-Wl,--build-id=md5,-z,noseparate-code"],
@@ -793,7 +792,6 @@ fn prepare_test_files() {
 
     let src = data_dir.join("test-stable-addrs.c");
     cc(&src, "test-stable-addrs.o", &["-c", "-g"]);
-    cc(&src, "test-stable-addrs-32.o", &["-c", "-g", "-m32"]);
 
     cc_stable_addrs(
         "test-stable-addrs-lto.bin",
@@ -805,7 +803,6 @@ fn prepare_test_files() {
             "-flto",
         ],
     );
-    cc_stable_addrs("test-stable-addrs-32-no-dwarf.bin", &["-m32", "-g0"]);
     cc_stable_addrs_dwp("test-stable-addrs-split-dwarf.bin", &[]);
 
     let src = data_dir.join("test-stable-addrs.bin");
@@ -987,6 +984,16 @@ fn prepare_test_files() {
 }
 
 
+/// Prepare the 32 bit test files.
+fn prepare_32bit_test_files() {
+    let () = cc_test_so("libtest-so-32.so", &["-m32", "-Wl,--build-id=sha1"]);
+
+    let src = data_dir().join("test-stable-addrs.c");
+    let () = cc(&src, "test-stable-addrs-32.o", &["-c", "-g", "-m32"]);
+    let () = cc_stable_addrs("test-stable-addrs-32-no-dwarf.bin", &["-m32", "-g0"]);
+}
+
+
 /// Extract vendored libbpf header files into a directory.
 #[cfg(feature = "libbpf-sys")]
 fn extract_libbpf_headers(target_dir: &Path) {
@@ -1158,6 +1165,10 @@ fn main() {
         && !cfg!(feature = "dont-generate-unit-test-files")
     {
         prepare_test_files();
+        // SANITY: Cargo always sets `CARGO_CFG_TARGET_POINTER_WIDTH`.
+        if env::var("CARGO_CFG_TARGET_POINTER_WIDTH").unwrap() == "32" {
+            let () = prepare_32bit_test_files();
+        }
         prepare_bpf_files();
     }
 

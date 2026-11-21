@@ -2015,6 +2015,7 @@ mod tests {
     }
 
     /// Make sure that we can look up a symbol in an ELF file.
+    #[tag(bit32)]
     #[test]
     fn lookup_symbol() {
         fn test(path: &Path) {
@@ -2038,10 +2039,13 @@ mod tests {
             .join("test-stable-addrs-no-dwarf.bin");
         let () = test(&path);
 
-        let path = Path::new(&env!("CARGO_MANIFEST_DIR"))
-            .join("data")
-            .join("test-stable-addrs-32-no-dwarf.bin");
-        let () = test(&path);
+        #[cfg(target_pointer_width = "32")]
+        {
+            let path = Path::new(&env!("CARGO_MANIFEST_DIR"))
+                .join("data")
+                .join("test-stable-addrs-32-no-dwarf.bin");
+            let () = test(&path);
+        }
     }
 
     /// Make sure that we do not report a symbol if there is no conceivable

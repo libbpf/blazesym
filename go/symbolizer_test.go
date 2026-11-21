@@ -191,7 +191,6 @@ func TestSymbolizeElfDwarfGsym(t *testing.T) {
 	for _, file := range []string{
 		"test-stable-addrs-no-dwarf.bin",
 		"test-stable-addrs-stripped-with-link-to-elf-only.bin",
-		"test-stable-addrs-32-no-dwarf.bin",
 	} {
 		t.Run(file, func(t *testing.T) {
 			testElfDwarfGsymSource(t, elfSymbolize(filepath.Join("../data", file)), false)
