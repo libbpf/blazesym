@@ -1,5 +1,5 @@
-Unreleased
-----------
+0.2.8
+-----
 - Fixed `_stext` symbol based KASLR offset inference fallback not being
   used when `/proc/kcore` does not exist
 - Improved performance of `_stext` symbol based KASLR offset inference
