@@ -19,7 +19,7 @@ checksum = "e567177890eb1617b1f774005b66b26b2377afd138a2ca37aae7d8f0c81429d4"
 dependencies = [
  "cpp_demangle 0.5.1",
  "fallible-iterator 0.3.0",
- "gimli 0.34.0",
+ "gimli 0.34.1",
  "memmap2",
  "object 0.40.0",
  "rustc-demangle",
@@ -226,7 +226,7 @@ dependencies = [
  "crc32fast",
  "criterion",
  "flate2",
- "gimli 0.34.0",
+ "gimli 0.34.1",
  "libc",
  "memmap2",
  "nom",
@@ -967,9 +967,9 @@ dependencies = [
 
 [[package]]
 name = "gimli"
-version = "0.34.0"
+version = "0.34.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1033caf0b349c518623b5396bfb2cf0bddf44f0306d543a250e5743297aafd10"
+checksum = "2b83c778dfa203a4d6e56e6669997027f9ff599f84068cb77b1384f4f2a6628b"
 dependencies = [
  "fnv",
  "hashbrown 0.17.1",
