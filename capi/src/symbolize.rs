@@ -69,17 +69,13 @@ impl Default for blaze_cache_src_elf {
     }
 }
 
-impl From<blaze_cache_src_elf> for cache::Elf {
-    fn from(elf: blaze_cache_src_elf) -> Self {
-        let blaze_cache_src_elf {
-            type_size: _,
-            path,
-            reserved: _,
-        } = elf;
-        Self {
-            path: unsafe { from_cstr(path) },
-            _non_exhaustive: (),
-        }
+impl blaze_cache_src_elf {
+    /// # Safety
+    /// `path` must satisfy the requirements of [`CStr::from_ptr`].
+    unsafe fn to_elf(&self) -> cache::Elf {
+        // SAFETY: The caller guarantees that `path` points to a valid C string.
+        let path = unsafe { from_cstr(self.path) };
+        cache::Elf::new(path)
     }
 }
 
@@ -186,18 +182,15 @@ impl Default for blaze_symbolize_src_elf {
     }
 }
 
-impl From<blaze_symbolize_src_elf> for Elf {
-    fn from(elf: blaze_symbolize_src_elf) -> Self {
-        let blaze_symbolize_src_elf {
-            type_size: _,
-            path,
-            debug_syms,
-            reserved: _,
-        } = elf;
-        Self {
-            path: unsafe { from_cstr(path) },
-            debug_syms,
-            _non_exhaustive: (),
+impl blaze_symbolize_src_elf {
+    /// # Safety
+    /// `path` must satisfy the requirements of [`CStr::from_ptr`].
+    unsafe fn to_elf(&self) -> Elf {
+        // SAFETY: The caller guarantees that `path` points to a valid C string.
+        let path = unsafe { from_cstr(self.path) };
+        Elf {
+            debug_syms: self.debug_syms,
+            ..Elf::new(path)
         }
     }
 }
@@ -258,10 +251,17 @@ impl Default for blaze_symbolize_src_kernel {
     }
 }
 
-impl From<blaze_symbolize_src_kernel> for Kernel {
-    fn from(kernel: blaze_symbolize_src_kernel) -> Self {
-        fn to_maybe_path(path: *const c_char) -> MaybeDefault<PathBuf> {
+impl blaze_symbolize_src_kernel {
+    /// # Safety
+    /// Each non-`NULL` path must satisfy the requirements of
+    /// [`CStr::from_ptr`].
+    unsafe fn to_kernel(&self) -> Kernel {
+        /// # Safety
+        /// If non-`NULL`, `path` must satisfy the requirements of
+        /// [`CStr::from_ptr`].
+        unsafe fn to_maybe_path(path: *const c_char) -> MaybeDefault<PathBuf> {
             if !path.is_null() {
+                // SAFETY: The caller guarantees that non-`NULL` paths are valid C strings.
                 let path = unsafe { from_cstr(path) };
                 if path.as_os_str().is_empty() {
                     MaybeDefault::None
@@ -273,18 +273,15 @@ impl From<blaze_symbolize_src_kernel> for Kernel {
             }
         }
 
-        let blaze_symbolize_src_kernel {
-            type_size: _,
+        // SAFETY: The caller guarantees that `kallsyms` is `NULL` or a valid C string.
+        let kallsyms = unsafe { to_maybe_path(self.kallsyms) };
+        // SAFETY: The caller guarantees that `vmlinux` is `NULL` or a valid C string.
+        let vmlinux = unsafe { to_maybe_path(self.vmlinux) };
+        Kernel {
             kallsyms,
             vmlinux,
-            debug_syms,
-            reserved: _,
-        } = kernel;
-        Self {
-            kallsyms: to_maybe_path(kallsyms),
-            vmlinux: to_maybe_path(vmlinux),
             kaslr_offset: None,
-            debug_syms,
+            debug_syms: self.debug_syms,
             _non_exhaustive: (),
         }
     }
@@ -394,18 +391,15 @@ impl Default for blaze_symbolize_src_gsym_data {
     }
 }
 
-impl From<blaze_symbolize_src_gsym_data> for GsymData<'_> {
-    fn from(gsym: blaze_symbolize_src_gsym_data) -> Self {
-        let blaze_symbolize_src_gsym_data {
-            type_size: _,
-            data,
-            data_len,
-            reserved: _,
-        } = gsym;
-        Self {
-            data: unsafe { slice_from_aligned_user_array(data, data_len) },
-            _non_exhaustive: (),
-        }
+impl blaze_symbolize_src_gsym_data {
+    /// # Safety
+    /// `data` and `data_len` must satisfy the requirements of
+    /// [`slice_from_aligned_user_array`] for the lifetime of the returned
+    /// value.
+    unsafe fn to_gsym_data(&self) -> GsymData<'_> {
+        // SAFETY: The caller guarantees that the buffer is valid for the borrow.
+        let data = unsafe { slice_from_aligned_user_array(self.data, self.data_len) };
+        GsymData::new(data)
     }
 }
 
@@ -436,17 +430,13 @@ impl Default for blaze_symbolize_src_gsym_file {
     }
 }
 
-impl From<blaze_symbolize_src_gsym_file> for GsymFile {
-    fn from(gsym: blaze_symbolize_src_gsym_file) -> Self {
-        let blaze_symbolize_src_gsym_file {
-            type_size: _,
-            path,
-            reserved: _,
-        } = gsym;
-        Self {
-            path: unsafe { from_cstr(path) },
-            _non_exhaustive: (),
-        }
+impl blaze_symbolize_src_gsym_file {
+    /// # Safety
+    /// `path` must satisfy the requirements of [`CStr::from_ptr`].
+    unsafe fn to_gsym_file(&self) -> GsymFile {
+        // SAFETY: The caller guarantees that `path` points to a valid C string.
+        let path = unsafe { from_cstr(self.path) };
+        GsymFile::new(path)
     }
 }
 
@@ -651,10 +641,10 @@ pub struct blaze_syms {
     pub syms: [blaze_sym; 0],
 }
 
-/// Create a `PathBuf` from a pointer of C string
+/// Create a `PathBuf` from a pointer to a C string.
 ///
 /// # Safety
-/// The provided `cstr` should be terminated with a NUL byte.
+/// `cstr` must satisfy the requirements of [`CStr::from_ptr`].
 pub(crate) unsafe fn from_cstr(cstr: *const c_char) -> PathBuf {
     Path::new(OsStr::from_bytes(
         unsafe { CStr::from_ptr(cstr) }.to_bytes(),
@@ -927,7 +917,9 @@ pub unsafe extern "C" fn blaze_symbolizer_free(symbolizer: *mut blaze_symbolizer
 ///
 /// # Safety
 /// - `symbolizer` needs to point to a valid [`blaze_symbolizer`] object
-/// - `cache` needs to point to a valid [`blaze_cache_src_process`] object
+/// - `cache` needs to point to a valid [`blaze_cache_src_elf`] object whose
+///   `path` is a non-`NULL` pointer to a NUL-terminated string that remains
+///   readable and unmodified for the duration of the call.
 #[no_mangle]
 pub unsafe extern "C" fn blaze_symbolize_cache_elf(
     symbolizer: *mut blaze_symbolizer,
@@ -938,7 +930,9 @@ pub unsafe extern "C" fn blaze_symbolize_cache_elf(
         return
     }
     let cache = input_sanitize!(cache, blaze_cache_src_elf);
-    let cache = cache::Cache::from(cache::Elf::from(cache));
+    // SAFETY: The caller guarantees that `cache.path` points to a valid C string.
+    let elf = unsafe { cache.to_elf() };
+    let cache = cache::Cache::from(elf);
 
     // SAFETY: The caller ensures that the pointer is valid.
     let symbolizer = unsafe { &*symbolizer };
@@ -1237,7 +1231,10 @@ pub unsafe extern "C" fn blaze_symbolize_process_abs_addrs(
 ///
 /// # Safety
 /// - `symbolizer` needs to point to a valid [`blaze_symbolizer`] object
-/// - `src` needs to point to a valid [`blaze_symbolize_src_kernel`] object
+/// - `src` needs to point to a valid [`blaze_symbolize_src_kernel`] object.
+///   Each of its `kallsyms` and `vmlinux` fields must be `NULL` or point to a
+///   NUL-terminated string that remains readable and unmodified for the
+///   duration of the call.
 /// - `abs_addrs` needs to point to an array of `abs_addr_cnt` addresses
 #[no_mangle]
 pub unsafe extern "C" fn blaze_symbolize_kernel_abs_addrs(
@@ -1251,7 +1248,9 @@ pub unsafe extern "C" fn blaze_symbolize_kernel_abs_addrs(
         return ptr::null()
     }
     let src = input_sanitize!(src, blaze_symbolize_src_kernel);
-    let src = Source::from(Kernel::from(src));
+    // SAFETY: The caller guarantees that non-`NULL` paths are valid C strings.
+    let kernel = unsafe { src.to_kernel() };
+    let src = Source::from(kernel);
 
     unsafe { blaze_symbolize_impl(symbolizer, src, Input::AbsAddr(abs_addrs), abs_addr_cnt) }
 }
@@ -1270,7 +1269,9 @@ pub unsafe extern "C" fn blaze_symbolize_kernel_abs_addrs(
 ///
 /// # Safety
 /// - `symbolizer` needs to point to a valid [`blaze_symbolizer`] object
-/// - `src` needs to point to a valid [`blaze_symbolize_src_elf`] object
+/// - `src` needs to point to a valid [`blaze_symbolize_src_elf`] object whose
+///   `path` is a non-`NULL` pointer to a NUL-terminated string that remains
+///   readable and unmodified for the duration of the call.
 /// - `virt_offsets` needs to point to an array of `virt_offset_cnt` addresses
 #[no_mangle]
 pub unsafe extern "C" fn blaze_symbolize_elf_virt_offsets(
@@ -1284,7 +1285,9 @@ pub unsafe extern "C" fn blaze_symbolize_elf_virt_offsets(
         return ptr::null()
     }
     let src = input_sanitize!(src, blaze_symbolize_src_elf);
-    let src = Source::from(Elf::from(src));
+    // SAFETY: The caller guarantees that `src.path` points to a valid C string.
+    let elf = unsafe { src.to_elf() };
+    let src = Source::from(elf);
 
     unsafe {
         blaze_symbolize_impl(
@@ -1309,7 +1312,9 @@ pub unsafe extern "C" fn blaze_symbolize_elf_virt_offsets(
 ///
 /// # Safety
 /// - `symbolizer` needs to point to a valid [`blaze_symbolizer`] object
-/// - `src` needs to point to a valid [`blaze_symbolize_src_elf`] object
+/// - `src` needs to point to a valid [`blaze_symbolize_src_elf`] object whose
+///   `path` is a non-`NULL` pointer to a NUL-terminated string that remains
+///   readable and unmodified for the duration of the call.
 /// - `file_offsets` needs to point to an array of `file_offset_cnt` addresses
 #[no_mangle]
 pub unsafe extern "C" fn blaze_symbolize_elf_file_offsets(
@@ -1323,7 +1328,9 @@ pub unsafe extern "C" fn blaze_symbolize_elf_file_offsets(
         return ptr::null()
     }
     let src = input_sanitize!(src, blaze_symbolize_src_elf);
-    let src = Source::from(Elf::from(src));
+    // SAFETY: The caller guarantees that `src.path` points to a valid C string.
+    let elf = unsafe { src.to_elf() };
+    let src = Source::from(elf);
 
     unsafe {
         blaze_symbolize_impl(
@@ -1350,6 +1357,10 @@ pub unsafe extern "C" fn blaze_symbolize_elf_file_offsets(
 /// # Safety
 /// - `symbolizer` needs to point to a valid [`blaze_symbolizer`] object
 /// - `src` needs to point to a valid [`blaze_symbolize_src_gsym_data`] object
+///   whose `data` points to `data_len` initialized bytes in a single allocation
+///   that stay valid and unmodified for the duration of the call. `data_len`
+///   must be at most `isize::MAX`. `data` may be `NULL` when `data_len` is
+///   zero.
 /// - `virt_offsets` needs to point to an array of `virt_offset_cnt` addresses
 #[no_mangle]
 pub unsafe extern "C" fn blaze_symbolize_gsym_data_virt_offsets(
@@ -1363,7 +1374,9 @@ pub unsafe extern "C" fn blaze_symbolize_gsym_data_virt_offsets(
         return ptr::null()
     }
     let src = input_sanitize!(src, blaze_symbolize_src_gsym_data);
-    let src = Source::from(GsymData::from(src));
+    // SAFETY: The caller guarantees that the buffer is valid for this call.
+    let gsym = unsafe { src.to_gsym_data() };
+    let src = Source::from(gsym);
     unsafe {
         blaze_symbolize_impl(
             symbolizer,
@@ -1389,6 +1402,8 @@ pub unsafe extern "C" fn blaze_symbolize_gsym_data_virt_offsets(
 /// # Safety
 /// - `symbolizer` needs to point to a valid [`blaze_symbolizer`] object
 /// - `src` needs to point to a valid [`blaze_symbolize_src_gsym_file`] object
+///   whose `path` is a non-`NULL` pointer to a NUL-terminated string that
+///   remains readable and unmodified for the duration of the call.
 /// - `virt_offsets` needs to point to an array of `virt_offset_cnt` addresses
 #[no_mangle]
 pub unsafe extern "C" fn blaze_symbolize_gsym_file_virt_offsets(
@@ -1402,7 +1417,9 @@ pub unsafe extern "C" fn blaze_symbolize_gsym_file_virt_offsets(
         return ptr::null()
     }
     let src = input_sanitize!(src, blaze_symbolize_src_gsym_file);
-    let src = Source::from(GsymFile::from(src));
+    // SAFETY: The caller guarantees that `src.path` points to a valid C string.
+    let gsym = unsafe { src.to_gsym_file() };
+    let src = Source::from(gsym);
 
     unsafe {
         blaze_symbolize_impl(
@@ -1615,13 +1632,14 @@ mod tests {
     }
 
 
-    /// Check that we can convert a [`blaze_symbolize_src_kernel`]
-    /// reference into a [`Kernel`].
+    /// Check that we can convert a [`blaze_symbolize_src_kernel`] into a
+    /// [`Kernel`].
     #[tag(miri)]
     #[test]
     fn kernel_conversion() {
         let kernel = blaze_symbolize_src_kernel::default();
-        let kernel = Kernel::from(kernel);
+        // SAFETY: Both paths are `NULL`.
+        let kernel = unsafe { kernel.to_kernel() };
         assert_eq!(kernel.kallsyms, MaybeDefault::Default);
         assert_eq!(kernel.vmlinux, MaybeDefault::Default);
 
@@ -1630,7 +1648,8 @@ mod tests {
             vmlinux: b"\0" as *const _ as *const c_char,
             ..Default::default()
         };
-        let kernel = Kernel::from(kernel);
+        // SAFETY: Both paths point to static C strings.
+        let kernel = unsafe { kernel.to_kernel() };
         assert_eq!(kernel.kallsyms, MaybeDefault::None);
         assert_eq!(kernel.vmlinux, MaybeDefault::None);
 
@@ -1641,7 +1660,8 @@ mod tests {
             ..Default::default()
         };
 
-        let kernel = Kernel::from(kernel);
+        // SAFETY: Both paths point to static C strings.
+        let kernel = unsafe { kernel.to_kernel() };
         assert_eq!(
             kernel.kallsyms,
             MaybeDefault::Some(PathBuf::from("/proc/kallsyms"))

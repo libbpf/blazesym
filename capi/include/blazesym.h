@@ -1201,7 +1201,9 @@ uint8_t *blaze_read_elf_build_id(const char *path,
  *
  * # Safety
  * - `inspector` needs to point to an initialized [`blaze_inspector`] object
- * - `src` needs to point to an initialized [`blaze_inspect_syms_elf`] object
+ * - `src` needs to point to an initialized [`blaze_inspect_elf_src`] object
+ *   whose `path` is a non-`NULL` pointer to a NUL-terminated string that
+ *   remains readable and unmodified for the duration of the call.
  * - `names` needs to be a valid pointer to `name_cnt` NUL terminated strings
  */
 const struct blaze_sym_info *const *blaze_inspect_syms_elf(const blaze_inspector *inspector,
@@ -1418,7 +1420,9 @@ void blaze_symbolizer_free(blaze_symbolizer *symbolizer);
  *
  * # Safety
  * - `symbolizer` needs to point to a valid [`blaze_symbolizer`] object
- * - `cache` needs to point to a valid [`blaze_cache_src_process`] object
+ * - `cache` needs to point to a valid [`blaze_cache_src_elf`] object whose
+ *   `path` is a non-`NULL` pointer to a NUL-terminated string that remains
+ *   readable and unmodified for the duration of the call.
  */
 void blaze_symbolize_cache_elf(blaze_symbolizer *symbolizer,
                                const struct blaze_cache_src_elf *cache);
@@ -1483,7 +1487,10 @@ const struct blaze_syms *blaze_symbolize_process_abs_addrs(blaze_symbolizer *sym
  *
  * # Safety
  * - `symbolizer` needs to point to a valid [`blaze_symbolizer`] object
- * - `src` needs to point to a valid [`blaze_symbolize_src_kernel`] object
+ * - `src` needs to point to a valid [`blaze_symbolize_src_kernel`] object.
+ *   Each of its `kallsyms` and `vmlinux` fields must be `NULL` or point to a
+ *   NUL-terminated string that remains readable and unmodified for the
+ *   duration of the call.
  * - `abs_addrs` needs to point to an array of `abs_addr_cnt` addresses
  */
 const struct blaze_syms *blaze_symbolize_kernel_abs_addrs(blaze_symbolizer *symbolizer,
@@ -1505,7 +1512,9 @@ const struct blaze_syms *blaze_symbolize_kernel_abs_addrs(blaze_symbolizer *symb
  *
  * # Safety
  * - `symbolizer` needs to point to a valid [`blaze_symbolizer`] object
- * - `src` needs to point to a valid [`blaze_symbolize_src_elf`] object
+ * - `src` needs to point to a valid [`blaze_symbolize_src_elf`] object whose
+ *   `path` is a non-`NULL` pointer to a NUL-terminated string that remains
+ *   readable and unmodified for the duration of the call.
  * - `virt_offsets` needs to point to an array of `virt_offset_cnt` addresses
  */
 const struct blaze_syms *blaze_symbolize_elf_virt_offsets(blaze_symbolizer *symbolizer,
@@ -1527,7 +1536,9 @@ const struct blaze_syms *blaze_symbolize_elf_virt_offsets(blaze_symbolizer *symb
  *
  * # Safety
  * - `symbolizer` needs to point to a valid [`blaze_symbolizer`] object
- * - `src` needs to point to a valid [`blaze_symbolize_src_elf`] object
+ * - `src` needs to point to a valid [`blaze_symbolize_src_elf`] object whose
+ *   `path` is a non-`NULL` pointer to a NUL-terminated string that remains
+ *   readable and unmodified for the duration of the call.
  * - `file_offsets` needs to point to an array of `file_offset_cnt` addresses
  */
 const struct blaze_syms *blaze_symbolize_elf_file_offsets(blaze_symbolizer *symbolizer,
@@ -1550,6 +1561,10 @@ const struct blaze_syms *blaze_symbolize_elf_file_offsets(blaze_symbolizer *symb
  * # Safety
  * - `symbolizer` needs to point to a valid [`blaze_symbolizer`] object
  * - `src` needs to point to a valid [`blaze_symbolize_src_gsym_data`] object
+ *   whose `data` points to `data_len` initialized bytes in a single allocation
+ *   that stay valid and unmodified for the duration of the call. `data_len`
+ *   must be at most `isize::MAX`. `data` may be `NULL` when `data_len` is
+ *   zero.
  * - `virt_offsets` needs to point to an array of `virt_offset_cnt` addresses
  */
 const struct blaze_syms *blaze_symbolize_gsym_data_virt_offsets(blaze_symbolizer *symbolizer,
@@ -1572,6 +1587,8 @@ const struct blaze_syms *blaze_symbolize_gsym_data_virt_offsets(blaze_symbolizer
  * # Safety
  * - `symbolizer` needs to point to a valid [`blaze_symbolizer`] object
  * - `src` needs to point to a valid [`blaze_symbolize_src_gsym_file`] object
+ *   whose `path` is a non-`NULL` pointer to a NUL-terminated string that
+ *   remains readable and unmodified for the duration of the call.
  * - `virt_offsets` needs to point to an array of `virt_offset_cnt` addresses
  */
 const struct blaze_syms *blaze_symbolize_gsym_file_virt_offsets(blaze_symbolizer *symbolizer,

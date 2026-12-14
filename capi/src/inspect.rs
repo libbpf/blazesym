@@ -106,19 +106,15 @@ impl blaze_inspect_elf_src {
     }
 }
 
-impl From<blaze_inspect_elf_src> for Elf {
-    fn from(other: blaze_inspect_elf_src) -> Self {
-        let blaze_inspect_elf_src {
-            type_size: _,
-            path,
-            debug_syms,
-            reserved: _,
-        } = other;
-
-        Self {
-            path: unsafe { from_cstr(path) },
-            debug_syms,
-            _non_exhaustive: (),
+impl blaze_inspect_elf_src {
+    /// # Safety
+    /// `path` must satisfy the requirements of [`CStr::from_ptr`].
+    unsafe fn to_elf(&self) -> Elf {
+        // SAFETY: The caller guarantees that `path` points to a valid C string.
+        let path = unsafe { from_cstr(self.path) };
+        Elf {
+            debug_syms: self.debug_syms,
+            ..Elf::new(path)
         }
     }
 }
@@ -278,7 +274,9 @@ fn convert_syms_list_to_c(syms_list: Vec<Vec<SymInfo>>) -> *const *const blaze_s
 ///
 /// # Safety
 /// - `inspector` needs to point to an initialized [`blaze_inspector`] object
-/// - `src` needs to point to an initialized [`blaze_inspect_syms_elf`] object
+/// - `src` needs to point to an initialized [`blaze_inspect_elf_src`] object
+///   whose `path` is a non-`NULL` pointer to a NUL-terminated string that
+///   remains readable and unmodified for the duration of the call.
 /// - `names` needs to be a valid pointer to `name_cnt` NUL terminated strings
 #[no_mangle]
 pub unsafe extern "C" fn blaze_inspect_syms_elf(
@@ -295,8 +293,9 @@ pub unsafe extern "C" fn blaze_inspect_syms_elf(
 
     // SAFETY: The caller ensures that the pointer is valid.
     let inspector = unsafe { &*inspector };
-    // SAFETY: The caller ensures that the pointer is valid.
-    let src = Source::Elf(Elf::from(src));
+    // SAFETY: The caller guarantees that `src.path` points to a valid C string.
+    let elf = unsafe { src.to_elf() };
+    let src = Source::Elf(elf);
     // SAFETY: The caller ensures that the pointer is valid and the count
     //         matches.
     let names = unsafe { slice_from_user_array(names, name_cnt) };

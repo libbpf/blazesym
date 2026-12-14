@@ -160,7 +160,12 @@ pub(crate) unsafe fn is_mem_zero(mut mem: *const u8, mut len: usize) -> bool {
     true
 }
 
-/// "Safely" create a slice from an aligned user provided array.
+/// Create a slice from an aligned user-provided array.
+///
+/// # Safety
+/// `items` must satisfy the requirements of [`slice::from_raw_parts`] for
+/// `num_items` elements and the lifetime of the returned slice. `items` may be
+/// `NULL` when `num_items` is zero.
 pub(crate) unsafe fn slice_from_aligned_user_array<'t, T>(
     items: *const T,
     num_items: usize,
