@@ -2,6 +2,8 @@ Unreleased
 ----------
 - Report best effort contextual information in `blaze_sym::module` and
   `blaze_sym::addr` on symbolization error
+- Removed unsound Rust `From` implementations for C input structs
+  containing raw pointers
 
 
 0.1.12

@@ -2,10 +2,10 @@ use std::ffi::c_char;
 use std::ffi::CStr;
 use std::ptr;
 
-use blazesym::BuildId;
 use blazesym::__private::bytes_to_path;
 use blazesym::helper::is_procmap_query_supported;
 use blazesym::helper::read_elf_build_id;
+use blazesym::BuildId;
 use blazesym::Result;
 
 use crate::blaze_err;

@@ -871,10 +871,10 @@ mod tests {
     use std::io;
     use std::path::Path;
 
-    use blazesym::helper::read_elf_build_id;
-    use blazesym::Mmap;
     use blazesym::__private::find_the_answer_fn;
     use blazesym::__private::zip;
+    use blazesym::helper::read_elf_build_id;
+    use blazesym::Mmap;
 
     use test_tag::tag;
 
