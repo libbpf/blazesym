@@ -2,6 +2,8 @@ Unreleased
 ----------
 - Fixed ARM, AArch64, and RISC-V mapping symbols (e.g., `$x`) being
   reported as symbols
+- Fixed ELF symbols without a size being reported for addresses outside
+  of the section they are defined in
 
 
 0.2.8
