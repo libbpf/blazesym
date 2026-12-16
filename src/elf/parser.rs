@@ -181,11 +181,31 @@ fn is_mapping_symbol(machine: u16, strtab: &[u8], sym: &ElfN_Sym<'_>) -> bool {
 
 /// The flavor of ELF symbol table that a lookup is served from.
 #[derive(Clone, Copy)]
-enum SymTab {
-    /// The regular symbol table (`.symtab`).
-    Symtab,
+enum SymTab<'shdrs> {
+    /// The regular symbol table (`.symtab`), along with the section
+    /// headers of the file.
+    Symtab(&'shdrs ElfN_Shdrs<'shdrs>),
     /// The dynamic symbol table (`.dynsym`).
     Dynsym,
+}
+
+/// Check whether the given address lies within the section that the
+/// given symbol is defined in.
+fn in_sym_section(shdrs: &ElfN_Shdrs<'_>, sym: &Elf64_Sym, addr: Addr) -> bool {
+    // A symbol with a reserved section index cannot be bounded this
+    // way: it is either not defined relative to a section (e.g., an
+    // absolute one) or has its section index stored elsewhere
+    // (`SHN_XINDEX`).
+    if sym.st_shndx >= SHN_LORESERVE {
+        return true
+    }
+
+    match shdrs.get(usize::from(sym.st_shndx)) {
+        Some(shdr) => addr
+            .checked_sub(shdr.addr())
+            .is_some_and(|offset| offset < shdr.size()),
+        None => true,
+    }
 }
 
 fn find_sym<'elf>(
@@ -193,7 +213,7 @@ fn find_sym<'elf>(
     module: Option<&'elf OsStr>,
     by_addr_idx: &[usize],
     strtab: &'elf [u8],
-    table: SymTab,
+    table: SymTab<'_>,
     addr: Addr,
     type_: SymType,
 ) -> Result<Option<ResolvedSym<'elf>>> {
@@ -223,9 +243,9 @@ fn find_sym<'elf>(
                     match table {
                         // For the regular symbol table we take our chances and
                         // report such symbols for any address at or past their
-                        // value on a best-effort basis; the next symbol bounds
-                        // the reported range.
-                        SymTab::Symtab => true,
+                        // value on a best-effort basis; the next symbol and the
+                        // end of the symbol's section bound the reported range.
+                        SymTab::Symtab(shdrs) => in_sym_section(shdrs, &sym, addr),
                         // The dynamic symbol table is often sparse relative to
                         // the contained code. Extending a sizeless symbol up
                         // to the next entry can attribute large swaths of
@@ -1006,6 +1026,7 @@ where
     }
 
     fn ensure_str2dynsym(&self) -> Result<&[(SymName, usize)]> {
+        let shdrs = self.ensure_shdrs()?;
         let symtab = self.ensure_symtab_cache()?;
         let symtab_by_addr_idx = symtab.ensure_by_addr_idx();
 
@@ -1022,7 +1043,7 @@ where
                 module,
                 symtab_by_addr_idx,
                 &symtab.strs,
-                SymTab::Symtab,
+                SymTab::Symtab(shdrs),
                 sym.value(),
                 // SANITY: We filter out all unsupported symbol types,
                 //         so this conversion should always succeed.
@@ -1556,6 +1577,7 @@ where
         // ELF doesn't carry any source code or inlining information.
         let _opts = opts;
 
+        let shdrs = self.cache.ensure_shdrs()?;
         let symtab_cache = self.cache.ensure_symtab_cache()?;
         let symtab_by_addr_idx = symtab_cache.ensure_by_addr_idx();
 
@@ -1564,7 +1586,7 @@ where
             self.module.as_deref(),
             symtab_by_addr_idx,
             &symtab_cache.strs,
-            SymTab::Symtab,
+            SymTab::Symtab(shdrs),
             addr,
             SymType::Undefined,
         )? {
@@ -2124,8 +2146,9 @@ mod tests {
             },
         ]));
         let by_addr_idx = [2, 1, 0];
+        let shdrs = ElfN_Shdrs::B64(Cow::Borrowed(&[]));
 
-        for table in [SymTab::Symtab, SymTab::Dynsym] {
+        for table in [SymTab::Symtab(&shdrs), SymTab::Dynsym] {
             let result = find_sym(
                 &syms,
                 None,
@@ -2146,7 +2169,8 @@ mod tests {
     fn lookup_symbol_with_unknown_size() {
         fn test(syms: &ElfN_Syms<'_>, by_addr_idx: &[usize]) {
             let strs = b"\x00__libc_init_first\x00versionsort64\x00";
-            for table in [SymTab::Symtab, SymTab::Dynsym] {
+            let shdrs = ElfN_Shdrs::B64(Cow::Borrowed(&[]));
+            for table in [SymTab::Symtab(&shdrs), SymTab::Dynsym] {
                 let sym = find_sym(
                     syms,
                     None,
@@ -2172,7 +2196,7 @@ mod tests {
                 None,
                 by_addr_idx,
                 strs,
-                SymTab::Symtab,
+                SymTab::Symtab(&shdrs),
                 0x29d90,
                 SymType::Function,
             )
@@ -2201,7 +2225,7 @@ mod tests {
             // Note that despite of the first symbol (the invalid one; present
             // by default and reserved by ELF), is not being reported here
             // because it has an `st_shndx` value of `SHN_UNDEF`.
-            for table in [SymTab::Symtab, SymTab::Dynsym] {
+            for table in [SymTab::Symtab(&shdrs), SymTab::Dynsym] {
                 let result =
                     find_sym(syms, None, by_addr_idx, strs, table, 0x1, SymType::Function).unwrap();
                 assert_eq!(result, None);
@@ -2240,6 +2264,59 @@ mod tests {
         test(&syms, &by_addr_idx[0..2]);
     }
 
+    /// Check that a symbol with an unknown `st_size` value is not
+    /// reported for addresses outside of the section it is defined in.
+    #[test]
+    fn lookup_symbol_with_unknown_size_outside_section() {
+        let strs = b"\x00_init\x00";
+        // `_init`, defined in `.init`.
+        let syms = ElfN_Syms::B64(Cow::Owned(vec![
+            Elf64_Sym::default(),
+            Elf64_Sym {
+                st_name: 1,
+                st_info: STT_FUNC,
+                st_shndx: 1,
+                st_value: 0x1000,
+                ..Default::default()
+            },
+        ]));
+        let by_addr_idx = [0, 1];
+        let shdrs = ElfN_Shdrs::B64(Cow::Owned(vec![
+            Elf64_Shdr::default(),
+            // `.init`
+            Elf64_Shdr {
+                sh_addr: 0x1000,
+                sh_size: 0x10,
+                ..Default::default()
+            },
+            // `.plt`
+            Elf64_Shdr {
+                sh_addr: 0x1010,
+                sh_size: 0x100,
+                ..Default::default()
+            },
+        ]));
+
+        let lookup = |addr| {
+            find_sym(
+                &syms,
+                None,
+                &by_addr_idx,
+                strs,
+                SymTab::Symtab(&shdrs),
+                addr,
+                SymType::Function,
+            )
+            .unwrap()
+            .map(|sym| sym.name)
+        };
+
+        assert_eq!(lookup(0x1000), Some("_init"));
+        assert_eq!(lookup(0x100f), Some("_init"));
+        // Addresses in `.plt` are not part of `_init`.
+        assert_eq!(lookup(0x1010), None);
+    }
+
     /// Check that mapping symbols are not reported as symbols.
     #[test]
     fn lookup_symbol_skipping_mapping_symbols() {
@@ -2273,13 +2350,14 @@ mod tests {
         let by_addr_idx = cache.ensure_by_addr_idx();
         assert_eq!(by_addr_idx, [0, 3]);
 
+        let shdrs = ElfN_Shdrs::B64(Cow::Borrowed(&[]));
         let lookup = |addr| {
             find_sym(
                 &cache.syms,
                 None,
                 by_addr_idx,
                 &cache.strs,
-                SymTab::Symtab,
+                SymTab::Symtab(&shdrs),
                 addr,
                 SymType::Undefined,
             )
