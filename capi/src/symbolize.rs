@@ -30,6 +30,7 @@ use blazesym::symbolize::Reason;
 use blazesym::symbolize::Sym;
 use blazesym::symbolize::Symbolized;
 use blazesym::symbolize::Symbolizer;
+use blazesym::symbolize::Unknown;
 use blazesym::Addr;
 use blazesym::MaybeDefault;
 
@@ -589,12 +590,20 @@ pub struct blaze_sym {
     ///
     /// For symbols resolved via `kallsyms`, module names retain their
     /// brackets, e.g., `[nf_tables]`.
+    ///
+    /// If an address could not be symbolized, this member contains, as
+    /// best effort contextual information, the module containing the
+    /// address, if known, and NULL otherwise.
     pub module: *const c_char,
     /// The address at which the symbol is located (i.e., its "start").
     ///
     /// This is the "normalized" address of the symbol, as present in
     /// the file (and reported by tools such as `readelf(1)`,
     /// `llvm-gsymutil`, or similar).
+    ///
+    /// If an address could not be symbolized, this member contains, as
+    /// best effort contextual information, the address normalized to
+    /// `module`, if known, and `0` otherwise.
     pub addr: Addr,
     /// The byte offset of the address that got symbolized from the
     /// start of the symbol (i.e., from `addr`).
@@ -1070,7 +1079,10 @@ fn convert_symbolizedresults_to_c(results: Vec<Symbolized>) -> *const blaze_syms
     // blaze_sym, and C strings of symbol and path.
     let (strtab_size, inlined_fn_cnt) = results.iter().fold((0, 0), |acc, sym| match sym {
         Symbolized::Sym(sym) => (acc.0 + sym.c_str_size(), acc.1 + sym.inlined.len()),
-        Symbolized::Unknown(..) => acc,
+        Symbolized::Unknown(Unknown { module, .. }) => (
+            acc.0 + module.as_ref().map(|module| module.len() + 1).unwrap_or(0),
+            acc.1,
+        ),
     });
 
     let buf_size = mem::size_of::<u64>()
@@ -1110,13 +1122,24 @@ fn convert_symbolizedresults_to_c(results: Vec<Symbolized>) -> *const blaze_syms
                 let sym_ref = unsafe { &mut *syms_last };
                 let () = convert_sym(&sym, sym_ref, &mut inlined_last, &mut cstr_last);
             }
-            Symbolized::Unknown(reason) => {
+            Symbolized::Unknown(Unknown {
+                reason,
+                module,
+                addr,
+                ..
+            }) => {
                 // Unknown symbols/addresses are just represented with all
-                // fields set to zero (except for reason).
+                // fields set to zero (except for reason and, if known, module
+                // and address).
                 // SAFETY: `syms_last` is pointing to a writable and properly
                 //         aligned `blaze_sym` object.
                 let () = unsafe { syms_last.write_bytes(0, 1) };
                 let sym_ref = unsafe { &mut *syms_last };
+                sym_ref.module = module
+                    .as_deref()
+                    .map(|module| make_cstr(module, &mut cstr_last))
+                    .unwrap_or(ptr::null_mut());
+                sym_ref.addr = addr.unwrap_or(0);
                 sym_ref.reason = reason.into();
             }
         }
@@ -1756,7 +1779,12 @@ mod tests {
 
         // One symbol and some unsymbolized values.
         let results = vec![
-            Symbolized::Unknown(Reason::UnknownAddr),
+            Symbolized::Unknown(Unknown {
+                reason: Reason::UnknownAddr,
+                module: None,
+                addr: None,
+                _non_exhaustive: (),
+            }),
             Symbolized::Sym(Sym {
                 name: "test".into(),
                 module: Some(Cow::from(OsStr::new("module"))),
@@ -1772,11 +1800,32 @@ mod tests {
                 .into_boxed_slice(),
                 _non_exhaustive: (),
             }),
-            Symbolized::Unknown(Reason::InvalidFileOffset),
+            Symbolized::Unknown(Unknown {
+                reason: Reason::InvalidFileOffset,
+                module: None,
+                addr: None,
+                _non_exhaustive: (),
+            }),
+            Symbolized::Unknown(Unknown {
+                reason: Reason::MissingSyms,
+                module: Some(Cow::from(OsStr::new("unknown-module"))),
+                addr: Some(0x42),
+                _non_exhaustive: (),
+            }),
         ];
         let syms = convert_symbolizedresults_to_c(results);
         assert!(!syms.is_null());
         let () = touch_syms(syms);
+
+        let result = unsafe { &*syms };
+        let sym = unsafe { &*result.syms.as_slice().as_ptr().add(3) };
+        assert!(sym.name.is_null());
+        assert_eq!(
+            unsafe { CStr::from_ptr(sym.module) },
+            CStr::from_bytes_with_nul(b"unknown-module\0").unwrap()
+        );
+        assert_eq!(sym.addr, 0x42);
+        assert_eq!(sym.reason, blaze_symbolize_reason::MISSING_SYMS);
         let () = unsafe { blaze_syms_free(syms) };
     }
 

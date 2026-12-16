@@ -186,8 +186,8 @@ impl<'call> NormalizationHandler<'call, '_> {
                     let () = self.normalized.outputs.push((file_off, meta_idx));
                     return Ok(())
                 }
-                Symbolized::Unknown(reason) => {
-                    let () = self.handle_unknown_addr(addr, reason);
+                Symbolized::Unknown(unknown) => {
+                    let () = self.handle_unknown_addr(addr, unknown.reason);
                     return Ok(())
                 }
             }
