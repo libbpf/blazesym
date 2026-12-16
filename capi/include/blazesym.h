@@ -476,6 +476,9 @@ typedef struct blaze_sym {
    * case of an ELF file contained inside an APK, this will be an
    * Android style path of the form `<apk>!<elf-in-apk>`. E.g.,
    * `/root/test.apk!/lib/libc.so`.
+   *
+   * For symbols resolved via `kallsyms`, module names retain their
+   * brackets, e.g., `[nf_tables]`.
    */
   const char *module;
   /**
