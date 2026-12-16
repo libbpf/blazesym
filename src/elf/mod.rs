@@ -1,4 +1,5 @@
 mod parser;
+mod plt;
 pub(crate) mod relocations;
 #[cfg_attr(not(feature = "dwarf"), allow(unused_variables))]
 mod resolver;

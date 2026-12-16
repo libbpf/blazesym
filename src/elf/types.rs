@@ -25,6 +25,9 @@ pub(crate) const ET_REL: u16 = 1;
 pub(crate) const ET_EXEC: u16 = 2;
 pub(crate) const ET_DYN: u16 = 3;
 
+pub(crate) const EM_X86_64: u16 = 62;
+pub(crate) const EM_AARCH64: u16 = 183;
+
 pub(crate) const ELFCLASSNONE: u8 = 0;
 pub(crate) const ELFCLASS32: u8 = 1;
 pub(crate) const ELFCLASS64: u8 = 2;
@@ -228,6 +231,14 @@ impl ElfN_Ehdr<'_> {
         match self {
             ElfN::B32(ehdr) => ehdr.e_type,
             ElfN::B64(ehdr) => ehdr.e_type,
+        }
+    }
+
+    #[inline]
+    pub fn machine(&self) -> Elf64_Half {
+        match self {
+            ElfN::B32(ehdr) => ehdr.e_machine,
+            ElfN::B64(ehdr) => ehdr.e_machine,
         }
     }
 }
