@@ -95,7 +95,7 @@ print its symbol, the file name of the source, and the line number.",
                     print_frame(&frame.name, None, frame.code_info.as_ref());
                 }
             }
-            Symbolized::Unknown(..) => {
+            Symbolized::Unknown { .. } => {
                 println!("{input_addr:#0ADDR_WIDTH$x}: <no-symbol>")
             }
         }

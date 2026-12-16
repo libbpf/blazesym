@@ -476,6 +476,10 @@ typedef struct blaze_sym {
    * case of an ELF file contained inside an APK, this will be an
    * Android style path of the form `<apk>!<elf-in-apk>`. E.g.,
    * `/root/test.apk!/lib/libc.so`.
+   *
+   * If an address could not be symbolized, this member contains, as
+   * best effort contextual information, the module containing the
+   * address, if known, and NULL otherwise.
    */
   const char *module;
   /**
@@ -484,6 +488,10 @@ typedef struct blaze_sym {
    * This is the "normalized" address of the symbol, as present in
    * the file (and reported by tools such as `readelf(1)`,
    * `llvm-gsymutil`, or similar).
+   *
+   * If an address could not be symbolized, this member contains, as
+   * best effort contextual information, the address normalized to
+   * `module`, if known, and `0` otherwise.
    */
   uint64_t addr;
   /**

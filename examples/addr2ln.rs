@@ -93,7 +93,7 @@ fn main() -> Result<()> {
                     print_frame(&frame.name, None, frame.code_info.as_ref());
                 }
             }
-            Symbolized::Unknown(..) => {
+            Symbolized::Unknown { .. } => {
                 println!("{input_addr:#0ADDR_WIDTH$x}: <no-symbol>")
             }
         }

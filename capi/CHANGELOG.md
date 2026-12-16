@@ -1,3 +1,10 @@
+Unreleased
+----------
+- Report best effort contextual information in `blaze_sym::module` and
+  `blaze_sym::addr` for addresses in ELF files mapped into a process that
+  could not be symbolized
+
+
 0.1.12
 ------
 - Bumped maximum supported `blazesym` dependency to `0.2.8`

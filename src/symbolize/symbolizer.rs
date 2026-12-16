@@ -202,11 +202,11 @@ pub(crate) fn symbolize_with_resolver<'slf>(
     let sym = match resolver {
         Resolver::Uncached(resolver) => match resolver.find_sym(addr, find_sym_opts)? {
             Ok(sym) => convert_sym(addr, sym, demangle).into_owned(),
-            Err(reason) => return Ok(Symbolized::Unknown(reason)),
+            Err(reason) => return Ok(Symbolized::unknown(reason)),
         },
         Resolver::Cached(resolver) => match resolver.find_sym(addr, find_sym_opts)? {
             Ok(sym) => convert_sym(addr, sym, demangle),
-            Err(reason) => return Ok(Symbolized::Unknown(reason)),
+            Err(reason) => return Ok(Symbolized::unknown(reason)),
         },
     };
 
@@ -540,7 +540,7 @@ impl SymbolizeHandler<'_> {
         Ok(())
     }
 
-    fn handle_elf_addr(&mut self, addr: Addr, file_off: u64, entry_path: &EntryPath) -> Result<()> {
+    fn handle_elf_addr(&mut self, file_off: u64, entry_path: &EntryPath) -> Result<()> {
         let resolver = if self.map_files {
             self.symbolizer.elf_cache.elf_resolver(
                 entry_path,
@@ -554,15 +554,29 @@ impl SymbolizeHandler<'_> {
         }?;
 
 
-        match resolver.file_offset_to_virt_offset(file_off)? {
+        let unknown = |reason, addr| {
+            let module = entry_path.symbolic_path.as_os_str().to_os_string();
+            Symbolized::Unknown {
+                reason,
+                module: Some(Cow::Owned(module)),
+                addr,
+                _non_exhaustive: (),
+            }
+        };
+
+        let symbol = match resolver.file_offset_to_virt_offset(file_off)? {
             Some(addr) => {
                 let symbol = self
                     .symbolizer
                     .symbolize_with_resolver(addr, &Resolver::Cached(resolver.deref()))?;
-                let () = self.all_symbols.push(symbol);
+                match symbol {
+                    Symbolized::Unknown { reason, .. } => unknown(reason, Some(addr)),
+                    sym @ Symbolized::Sym(..) => sym,
+                }
             }
-            None => self.handle_unknown_addr(addr, Reason::InvalidFileOffset),
-        }
+            None => unknown(Reason::InvalidFileOffset, None),
+        };
+        let () = self.all_symbols.push(symbol);
         Ok(())
     }
 
@@ -606,7 +620,7 @@ impl SymbolizeHandler<'_> {
 impl normalize::Handler<Reason> for SymbolizeHandler<'_> {
     #[cfg_attr(feature = "tracing", crate::log::instrument(skip_all, fields(addr = format_args!("{_addr:#x}"), ?reason)))]
     fn handle_unknown_addr(&mut self, _addr: Addr, reason: Reason) {
-        let () = self.all_symbols.push(Symbolized::Unknown(reason));
+        let () = self.all_symbols.push(Symbolized::unknown(reason));
     }
 
     #[cfg_attr(feature = "tracing", crate::log::instrument(skip_all, fields(addr = format_args!("{addr:#x}"), entry = ?DebugMapsEntry(entry))))]
@@ -645,7 +659,7 @@ impl normalize::Handler<Reason> for SymbolizeHandler<'_> {
                 match ext.to_str() {
                     #[cfg(feature = "apk")]
                     Some("apk") | Some("zip") => self.handle_apk_addr(addr, file_off, entry_path),
-                    _ => self.handle_elf_addr(addr, file_off, entry_path),
+                    _ => self.handle_elf_addr(file_off, entry_path),
                 }
             }
             Some(PathName::Component(component)) => {
@@ -1241,7 +1255,7 @@ impl Symbolizer {
                                 elf_addr,
                                 &Resolver::Cached(elf_resolver.as_symbolize()),
                             ),
-                            None => Ok(Symbolized::Unknown(Reason::InvalidFileOffset)),
+                            None => Ok(Symbolized::unknown(Reason::InvalidFileOffset)),
                         },
                     )
                     .map(|result| result.or_else(maybe_fold_error))
@@ -1315,7 +1329,7 @@ impl Symbolizer {
                                         addr,
                                         &Resolver::Cached(resolver.deref()),
                                     ),
-                                    None => Ok(Symbolized::Unknown(Reason::InvalidFileOffset)),
+                                    None => Ok(Symbolized::unknown(Reason::InvalidFileOffset)),
                                 },
                             )
                             .map(|result| result.or_else(maybe_fold_error))
@@ -1497,7 +1511,7 @@ impl Symbolizer {
         src: &Source,
         input: Input<&[u64]>,
     ) -> Result<Vec<Symbolized<'slf>>> {
-        let fold_error = |_err| Ok(Symbolized::Unknown(Reason::IgnoredError));
+        let fold_error = |_err| Ok(Symbolized::unknown(Reason::IgnoredError));
         // TODO: Use `Result::flatten` once our MSRV is 1.89.
         self.symbolize_impl(src, input, fold_error)
             .and_then(|result| result)
@@ -1742,7 +1756,13 @@ mod tests {
         let syms = handler.all_symbols;
         assert_eq!(syms.len(), 2);
         assert!(
-            matches!(syms[0], Symbolized::Unknown(Reason::Unsupported)),
+            matches!(
+                syms[0],
+                Symbolized::Unknown {
+                    reason: Reason::Unsupported,
+                    ..
+                }
+            ),
             "{:?}",
             syms[0]
         );
@@ -1846,7 +1866,7 @@ mod tests {
                     .unwrap();
                 assert_eq!(symbolized.len(), 1);
                 let symbolized = symbolized.first().unwrap();
-                let Symbolized::Unknown(reason) = symbolized else {
+                let Symbolized::Unknown { reason, .. } = symbolized else {
                     panic!("unexpected symbolization result: {symbolized:?}");
                 };
                 assert_eq!(*reason, Reason::IgnoredError);
