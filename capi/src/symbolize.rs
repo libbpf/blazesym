@@ -586,6 +586,9 @@ pub struct blaze_sym {
     /// case of an ELF file contained inside an APK, this will be an
     /// Android style path of the form `<apk>!<elf-in-apk>`. E.g.,
     /// `/root/test.apk!/lib/libc.so`.
+    ///
+    /// For symbols resolved via `kallsyms`, module names retain their
+    /// brackets, e.g., `[nf_tables]`.
     pub module: *const c_char,
     /// The address at which the symbol is located (i.e., its "start").
     ///
@@ -2237,7 +2240,7 @@ mod tests {
         };
 
         let symbolizer = blaze_symbolizer_new();
-        let addrs = [0xc080a470];
+        let addrs = [0xc080a470, 0xbf00a3b5];
         let result = unsafe {
             blaze_symbolize_kernel_abs_addrs(symbolizer, &src, addrs.as_ptr(), addrs.len())
         };
@@ -2245,7 +2248,7 @@ mod tests {
         assert!(!result.is_null());
 
         let result = unsafe { &*result };
-        assert_eq!(result.cnt, 1);
+        assert_eq!(result.cnt, addrs.len());
         let syms = unsafe { slice::from_raw_parts(result.syms.as_ptr(), result.cnt) };
         let sym = &syms[0];
         assert_eq!(
@@ -2253,6 +2256,19 @@ mod tests {
             CStr::from_bytes_with_nul(b"init_task\0").unwrap()
         );
         assert_eq!(sym.module, ptr::null_mut());
+
+        let sym = &syms[1];
+        assert!(!sym.name.is_null());
+        assert!(!sym.module.is_null());
+        assert_eq!(
+            unsafe { CStr::from_ptr(sym.name) },
+            CStr::from_bytes_with_nul(b"parse_command\0").unwrap()
+        );
+        assert_eq!(
+            unsafe { CStr::from_ptr(sym.module) },
+            CStr::from_bytes_with_nul(b"[binfmt_misc]\0").unwrap()
+        );
+        assert_eq!(sym.offset, 1);
 
         let () = unsafe { blaze_syms_free(result) };
         let () = unsafe { blaze_symbolizer_free(symbolizer) };

@@ -1,5 +1,6 @@
 Unreleased
 ----------
+- Fill `Sym::module` member for kallsyms kernel symbols
 - Fixed ARM, AArch64, and RISC-V mapping symbols (e.g., `$x`) being
   reported as symbols
 

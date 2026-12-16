@@ -1,5 +1,7 @@
 use std::borrow::Cow;
 use std::cell::OnceCell;
+use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::fmt::Debug;
 use std::fmt::Formatter;
 use std::fmt::Result as FmtResult;
@@ -12,6 +14,7 @@ use std::ops::ControlFlow;
 use std::ops::Deref as _;
 use std::path::Path;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use crate::inspect::FindAddrOpts;
 use crate::inspect::ForEachFn;
@@ -48,7 +51,7 @@ enum Ksym {
 }
 
 impl Ksym {
-    fn new(name: &str, addr: Addr) -> Self {
+    fn new(name: &str, addr: Addr, module: Option<Rc<OsStr>>) -> Self {
         #[cfg(feature = "bpf")]
         if let Some(bpf_prog) = BpfProg::parse(name, addr) {
             return Self::BpfProg(Box::new(bpf_prog))
@@ -57,6 +60,7 @@ impl Ksym {
         Self::Kfunc(Kfunc {
             addr,
             name: Box::from(name),
+            module,
         })
     }
 
@@ -116,16 +120,15 @@ impl<'ksym> TryFrom<&'ksym Ksym> for SymInfo<'ksym> {
 struct Kfunc {
     addr: Addr,
     name: Box<str>,
+    module: Option<Rc<OsStr>>,
 }
 
 impl Kfunc {
     fn resolve(&self, _addr: Addr, _opts: &FindSymOpts) -> Result<ResolvedSym<'_>> {
-        let Self { name, addr } = self;
+        let Self { name, addr, module } = self;
         let sym = ResolvedSym {
             name,
-            // TODO: Report kernel path somehow? Also, should include
-            //       kernel module information here.
-            module: None,
+            module: module.as_deref(),
             addr: *addr,
             // There is no size information in kallsyms.
             size: None,
@@ -145,14 +148,14 @@ impl<'kfunc> TryFrom<&'kfunc Kfunc> for SymInfo<'kfunc> {
     type Error = Error;
 
     fn try_from(other: &'kfunc Kfunc) -> Result<Self, Self::Error> {
-        let Kfunc { name, addr } = other;
+        let Kfunc { name, addr, module } = other;
         let sym = SymInfo {
             name: Cow::Borrowed(name),
             addr: *addr,
             size: None,
             sym_type: SymType::Function,
             file_offset: None,
-            module: None,
+            module: module.as_deref().map(Cow::Borrowed),
             _non_exhaustive: (),
         };
         Ok(sym)
@@ -186,6 +189,7 @@ impl KsymResolver {
         let mut reader = BufReader::new(reader);
         let mut line = String::new();
         let mut syms = Vec::with_capacity(DFL_KSYM_CAP);
+        let mut modules = HashSet::<Rc<OsStr>>::new();
 
         loop {
             let () = line.clear();
@@ -209,7 +213,23 @@ impl KsymResolver {
                     continue
                 }
 
-                let ksym = Ksym::new(name, addr);
+                let module = tokens
+                    .next()
+                    .filter(|token| {
+                        token.len() > 2 && token.starts_with('[') && token.ends_with(']')
+                    })
+                    .map(|token| {
+                        // Share one module name among all its symbols.
+                        let name = OsStr::new(token);
+                        if let Some(module) = modules.get(name) {
+                            Rc::clone(module)
+                        } else {
+                            let module = Rc::from(name);
+                            let _inserted = modules.insert(Rc::clone(&module));
+                            module
+                        }
+                    });
+                let ksym = Ksym::new(name, addr, module);
                 let () = syms.push(ksym);
             }
         }
@@ -364,12 +384,12 @@ mod tests {
         let kfunc = Kfunc {
             addr: 0x1337,
             name: Box::from("3l33t"),
+            module: None,
         };
         assert_ne!(format!("{kfunc:?}"), "");
     }
 
-    /// Check that we can parse a kallsyms file containing a BPF
-    /// program.
+    /// Check that we can parse `kallsyms` entries with and without a module.
     #[tag(miri)]
     #[test]
     fn kallsyms_parsing() {
@@ -378,6 +398,8 @@ ffffffffc003e9c8 t bpf_prog_30304e82b4033ea3_kprobe__cap_capable        [bpf]
 ffffffffc0279010 T fuse_dev_init        [fuse]
 ffffffffc02791d0 T fuse_ctl_init        [fuse]
 ffffffffc212d000 t ftrace_trampoline    [__builtin__ftrace]
+ffffffffc212f000 t kernel_func
+ffffffffc2130000 t malformed_module    [incomplete
 "#;
 
         let resolver =
@@ -385,12 +407,15 @@ ffffffffc212d000 t ftrace_trampoline    [__builtin__ftrace]
 
         #[rustfmt::skip]
         let expected = [
-            (0xffffffffc003b960, "bpf_prog_7cc47bbf07148bfe_hid_tail_call"),
-            (0xffffffffc003e9c8, "bpf_prog_30304e82b4033ea3_kprobe__cap_capable"),
-            (0xffffffffc0279010, "fuse_dev_init"),
-            (0xffffffffc02791d0, "fuse_ctl_init"),
-            (0xffffffffc212d000, "ftrace_trampoline"),
-        ];
+            (0xffffffffc003b960, "bpf_prog_7cc47bbf07148bfe_hid_tail_call",       Some("[bpf]")),
+            (0xffffffffc003e9c8, "bpf_prog_30304e82b4033ea3_kprobe__cap_capable", Some("[bpf]")),
+            (0xffffffffc0279010, "fuse_dev_init",                                 Some("[fuse]")),
+            (0xffffffffc02791d0, "fuse_ctl_init",                                 Some("[fuse]")),
+            (0xffffffffc212d000, "ftrace_trampoline",                             Some("[__builtin__ftrace]")),
+            (0xffffffffc212f000, "kernel_func",                                   None),
+            (0xffffffffc2130000, "malformed_module",                              None),
+        ]
+        .map(|(addr, name, module)| (addr, name, module.map(OsStr::new)));
 
         let symbolized = resolver
             .syms
@@ -400,7 +425,7 @@ ffffffffc212d000 t ftrace_trampoline    [__builtin__ftrace]
                     .find_sym(sym.addr(), &FindSymOpts::Basic)
                     .unwrap()
                     .unwrap();
-                (sym.addr, sym.name)
+                (sym.addr, sym.name, sym.module)
             })
             .collect::<Vec<_>>();
         assert_eq!(symbolized.as_slice(), expected.as_slice());
@@ -410,10 +435,11 @@ ffffffffc212d000 t ftrace_trampoline    [__builtin__ftrace]
             .iter()
             .map(|sym| {
                 let info = SymInfo::try_from(sym).unwrap();
-                (info.addr, info.name)
+                (info.addr, info.name, info.module)
             })
             .collect::<Vec<_>>();
-        let expected = expected.map(|(addr, name)| (addr, Cow::Borrowed(name)));
+        let expected = expected
+            .map(|(addr, name, module)| (addr, Cow::Borrowed(name), module.map(Cow::Borrowed)));
         assert_eq!(inspected.as_slice(), expected.as_slice());
 
         #[cfg(feature = "bpf")]
@@ -428,6 +454,22 @@ ffffffffc212d000 t ftrace_trampoline    [__builtin__ftrace]
                 BpfTag::from([0x30, 0x30, 0x4e, 0x82, 0xb4, 0x03, 0x3e, 0xa3])
             );
         }
+    }
+
+    /// Check that symbols in the same module share its name allocation.
+    #[tag(miri)]
+    #[test]
+    fn kallsyms_module_names_shared() {
+        let kallsyms = b"1000 T fuse_dev_init [fuse]\n2000 T fuse_ctl_init [fuse]\n";
+        let resolver =
+            KsymResolver::load_from_reader(kallsyms.as_slice(), Path::new("<dummy>")).unwrap();
+        let [Ksym::Kfunc(first), Ksym::Kfunc(second)] = resolver.syms.as_ref() else {
+            panic!("expected two kernel functions");
+        };
+        assert!(Rc::ptr_eq(
+            first.module.as_ref().unwrap(),
+            second.module.as_ref().unwrap(),
+        ));
     }
 
     /// Check that we can use a `KsymResolver` to find symbols.
@@ -495,18 +537,22 @@ ffffffffc212d000 t ftrace_trampoline    [__builtin__ftrace]
             Kfunc {
                 addr: 0x123,
                 name: Box::from("1"),
+                module: None,
             },
             Kfunc {
                 addr: 0x123,
                 name: Box::from("1.5"),
+                module: None,
             },
             Kfunc {
                 addr: 0x1234,
                 name: Box::from("2"),
+                module: None,
             },
             Kfunc {
                 addr: 0x12345,
                 name: Box::from("3"),
+                module: None,
             },
         ]);
 
@@ -552,18 +598,22 @@ ffffffffc212d000 t ftrace_trampoline    [__builtin__ftrace]
             Kfunc {
                 addr: 0x123,
                 name: Box::from("j"),
+                module: None,
             },
             Kfunc {
                 addr: 0x123,
                 name: Box::from("b"),
+                module: None,
             },
             Kfunc {
                 addr: 0x1234,
                 name: Box::from("a"),
+                module: None,
             },
             Kfunc {
                 addr: 0x12345,
                 name: Box::from("z"),
+                module: None,
             },
         ]);
 
@@ -589,18 +639,22 @@ ffffffffc212d000 t ftrace_trampoline    [__builtin__ftrace]
             Kfunc {
                 addr: 0x123,
                 name: Box::from("j"),
+                module: None,
             },
             Kfunc {
                 addr: 0x123,
                 name: Box::from("b"),
+                module: None,
             },
             Kfunc {
                 addr: 0x1234,
                 name: Box::from("a"),
+                module: None,
             },
             Kfunc {
                 addr: 0x12345,
                 name: Box::from("z"),
+                module: None,
             },
         ]);
 
