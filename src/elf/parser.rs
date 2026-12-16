@@ -69,6 +69,9 @@ use super::types::ELFCLASS32;
 use super::types::ELFCLASS64;
 use super::types::ELFCOMPRESS_ZLIB;
 use super::types::ELFCOMPRESS_ZSTD;
+use super::types::EM_AARCH64;
+use super::types::EM_ARM;
+use super::types::EM_RISCV;
 use super::types::ET_REL;
 use super::types::PN_XNUM;
 use super::types::PT_LOAD;
@@ -80,6 +83,8 @@ use super::types::SHN_XINDEX;
 use super::types::SHT_NOBITS;
 use super::types::SHT_REL;
 use super::types::SHT_RELA;
+use super::types::STB_LOCAL;
+use super::types::STT_NOTYPE;
 
 
 pub(crate) type StaticMem = &'static [u8];
@@ -143,6 +148,35 @@ fn symbol_name<'elf>(strtab: &'elf [u8], sym: &Elf64_Sym) -> Result<&'elf str> {
         .context("invalid symbol name")?;
 
     Ok(name)
+}
+
+/// Check whether the given symbol is a mapping symbol.
+///
+/// ARM (both 32 and 64 bit) and RISC-V toolchains emit local, untyped,
+/// and sizeless symbols to mark where code and data regions start.
+/// Their names start with `$a`, `$d`, or `$t` on 32 bit ARM and with
+/// `$d` or `$x` on 64 bit ARM and RISC-V (e.g., `$x`, `$d.1`, or
+/// `$xrv64i2p1_m2p0`). They do not name functions or variables.
+///
+/// See:
+/// - <https://github.com/ARM-software/abi-aa/blob/main/aaelf32/aaelf32.rst#mapping-symbols>
+/// - <https://github.com/ARM-software/abi-aa/blob/main/aaelf64/aaelf64.rst#mapping-symbols>
+/// - <https://riscv-non-isa.github.io/riscv-elf-psabi-doc/#_mapping_symbol>
+fn is_mapping_symbol(machine: u16, strtab: &[u8], sym: &ElfN_Sym<'_>) -> bool {
+    let classes: &[u8] = match machine {
+        EM_ARM => b"adt",
+        EM_AARCH64 | EM_RISCV => b"dx",
+        _ => return false,
+    };
+
+    if sym.type_() != STT_NOTYPE || sym.bind() != STB_LOCAL || sym.size() != 0 {
+        return false
+    }
+
+    matches!(
+        strtab.get(sym.name() as usize..),
+        Some([b'$', class, ..]) if classes.contains(class)
+    )
 }
 
 /// The flavor of ELF symbol table that a lookup is served from.
@@ -390,15 +424,18 @@ struct SymbolTableCache<'elf> {
     strs: Cow<'elf, [u8]>,
     /// The cached name to symbol index table (in dictionary order).
     str2sym: OnceCell<Box<[(SymName, usize)]>>,
+    /// The machine (`e_machine`) of the ELF file the symbols belong to.
+    machine: u16,
 }
 
 impl<'elf> SymbolTableCache<'elf> {
-    fn new(syms: ElfN_Syms<'elf>, strs: Cow<'elf, [u8]>) -> Self {
+    fn new(syms: ElfN_Syms<'elf>, strs: Cow<'elf, [u8]>, machine: u16) -> Self {
         Self {
             syms,
             by_addr_idx: OnceCell::new(),
             strs,
             str2sym: OnceCell::new(),
+            machine,
         }
     }
 
@@ -409,7 +446,10 @@ impl<'elf> SymbolTableCache<'elf> {
                 .iter(0)
                 .enumerate()
                 // Filter out any symbols that we do not support.
-                .filter(|(_idx, sym)| sym.matches(SymType::Undefined))
+                .filter(|(_idx, sym)| {
+                    sym.matches(SymType::Undefined)
+                        && !is_mapping_symbol(self.machine, &self.strs, sym)
+                })
                 .map(|(idx, _sym)| idx),
         );
 
@@ -925,7 +965,8 @@ where
                         .map(|strs| Cow::Owned(strs.to_vec()))?;
                 }
             }
-            let cache = SymbolTableCache::new(syms, strtab);
+            let machine = self.ensure_ehdr()?.ehdr.machine();
+            let cache = SymbolTableCache::new(syms, strtab, machine);
             Ok(cache)
         })
     }
@@ -937,7 +978,8 @@ where
             //       use instead of hard coding names here.
             let syms = self.parse_syms(".dynsym")?;
             let dynstr = self.parse_strs(".dynstr")?;
-            let cache = SymbolTableCache::new(syms, dynstr);
+            let machine = self.ensure_ehdr()?.ehdr.machine();
+            let cache = SymbolTableCache::new(syms, dynstr, machine);
             Ok(cache)
         })
     }
@@ -1575,6 +1617,7 @@ mod tests {
     use super::*;
 
     use super::super::types::SHN_LORESERVE;
+    use super::super::types::STT_FUNC;
 
     use std::env::current_exe;
     #[cfg(feature = "nightly")]
@@ -2195,6 +2238,94 @@ mod tests {
 
         test(&syms, &by_addr_idx);
         test(&syms, &by_addr_idx[0..2]);
+    }
+
+    /// Check that mapping symbols are not reported as symbols.
+    #[test]
+    fn lookup_symbol_skipping_mapping_symbols() {
+        let strs = b"\x00func\x00$x\x00";
+        // A mapping symbol at the start of `func` and another one right
+        // past its end, where code without a symbol of its own starts.
+        let mapping = Elf64_Sym {
+            st_name: 6,
+            st_shndx: 1,
+            st_value: 0x1000,
+            ..Default::default()
+        };
+        let syms = ElfN_Syms::B64(Cow::Owned(vec![
+            Elf64_Sym::default(),
+            mapping,
+            Elf64_Sym {
+                st_value: 0x1010,
+                ..mapping
+            },
+            Elf64_Sym {
+                st_name: 1,
+                st_info: STT_FUNC,
+                st_shndx: 1,
+                st_value: 0x1000,
+                st_size: 0x10,
+                ..Default::default()
+            },
+        ]));
+
+        let cache = SymbolTableCache::new(syms, Cow::Borrowed(strs.as_slice()), EM_AARCH64);
+        let by_addr_idx = cache.ensure_by_addr_idx();
+        assert_eq!(by_addr_idx, [0, 3]);
+
+        let lookup = |addr| {
+            find_sym(
+                &cache.syms,
+                None,
+                by_addr_idx,
+                &cache.strs,
+                SymTab::Symtab,
+                addr,
+                SymType::Undefined,
+            )
+            .unwrap()
+        };
+
+        assert_eq!(lookup(0x1000).unwrap().name, "func");
+        assert_eq!(lookup(0x1010), None);
+    }
+
+    /// Check that we correctly identify mapping symbols.
+    #[test]
+    fn mapping_symbol_identification() {
+        let is_mapping = |machine, name: &str, sym: Elf64_Sym| {
+            let strs = format!("\0{name}\0");
+            let sym = Elf64_Sym { st_name: 1, ..sym };
+            is_mapping_symbol(machine, strs.as_bytes(), &ElfN_Sym::B64(Cow::Owned(sym)))
+        };
+        // A local, untyped, and sizeless symbol.
+        let sym = Elf64_Sym::default();
+
+        assert!(is_mapping(EM_ARM, "$a", sym));
+        assert!(is_mapping(EM_ARM, "$t.1", sym));
+        assert!(is_mapping(EM_AARCH64, "$x", sym));
+        assert!(is_mapping(EM_AARCH64, "$d.1", sym));
+        assert!(is_mapping(EM_RISCV, "$xrv64i2p1_m2p0", sym));
+
+        assert!(!is_mapping(EM_AARCH64, "$t", sym));
+        assert!(!is_mapping(EM_AARCH64, "$", sym));
+        assert!(!is_mapping(EM_AARCH64, "x", sym));
+        // x86-64 does not have mapping symbols.
+        assert!(!is_mapping(62, "$x", sym));
+
+        // Global, typed, or sized symbols are not mapping symbols.
+        let global = Elf64_Sym {
+            st_info: 0x10,
+            ..sym
+        };
+        let func = Elf64_Sym {
+            st_info: STT_FUNC,
+            ..sym
+        };
+        let sized = Elf64_Sym { st_size: 4, ..sym };
+        for sym in [global, func, sized] {
+            assert!(!is_mapping(EM_AARCH64, "$x", sym));
+        }
     }
 
     /// Check that we can properly read empty symbol tables, even if not

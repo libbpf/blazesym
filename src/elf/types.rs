@@ -25,6 +25,10 @@ pub(crate) const ET_REL: u16 = 1;
 pub(crate) const ET_EXEC: u16 = 2;
 pub(crate) const ET_DYN: u16 = 3;
 
+pub(crate) const EM_ARM: u16 = 40;
+pub(crate) const EM_AARCH64: u16 = 183;
+pub(crate) const EM_RISCV: u16 = 243;
+
 pub(crate) const ELFCLASSNONE: u8 = 0;
 pub(crate) const ELFCLASS32: u8 = 1;
 pub(crate) const ELFCLASS64: u8 = 2;
@@ -183,6 +187,14 @@ impl Has32BitTy for Elf64_Ehdr {
 pub(crate) type ElfN_Ehdr<'elf> = ElfN<'elf, Elf64_Ehdr>;
 
 impl ElfN_Ehdr<'_> {
+    #[inline]
+    pub fn machine(&self) -> Elf64_Half {
+        match self {
+            ElfN::B32(ehdr) => ehdr.e_machine,
+            ElfN::B64(ehdr) => ehdr.e_machine,
+        }
+    }
+
     #[inline]
     pub fn shnum(&self) -> Elf64_Half {
         match self {
@@ -472,6 +484,8 @@ pub(crate) const SHT_NOTE: Elf64_Word = 7;
 pub(crate) const SHT_NOBITS: Elf64_Word = 8;
 pub(crate) const SHT_REL: Elf64_Word = 9;
 
+pub(crate) const STB_LOCAL: u8 = 0;
+
 pub(crate) const STT_NOTYPE: u8 = 0;
 pub(crate) const STT_OBJECT: u8 = 1;
 pub(crate) const STT_FUNC: u8 = 2;
@@ -509,6 +523,13 @@ impl Elf32_Sym {
         self.st_info & 0xf
     }
 
+    /// Extract the symbol's binding, typically represented by a STB_*
+    /// constant.
+    #[inline]
+    pub fn bind(&self) -> u8 {
+        self.st_info >> 4
+    }
+
     /// Check whether the symbol's type matches that represented by the
     /// given [`SymType`].
     #[inline]
@@ -538,6 +559,13 @@ impl Elf64_Sym {
     #[inline]
     pub fn type_(&self) -> u8 {
         self.st_info & 0xf
+    }
+
+    /// Extract the symbol's binding, typically represented by a STB_*
+    /// constant.
+    #[inline]
+    pub fn bind(&self) -> u8 {
+        self.st_info >> 4
     }
 
     /// Check whether the symbol's type matches that represented by the
@@ -630,6 +658,14 @@ impl ElfN_Sym<'_> {
         match self {
             ElfN::B32(sym) => sym.type_(),
             ElfN::B64(sym) => sym.type_(),
+        }
+    }
+
+    #[inline]
+    pub fn bind(&self) -> u8 {
+        match self {
+            ElfN::B32(sym) => sym.bind(),
+            ElfN::B64(sym) => sym.bind(),
         }
     }
 
