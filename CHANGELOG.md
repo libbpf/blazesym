@@ -1,3 +1,9 @@
+Unreleased
+----------
+- Fixed ARM, AArch64, and RISC-V mapping symbols (e.g., `$x`) being
+  reported as symbols
+
+
 0.2.8
 -----
 - Fixed `_stext` symbol based KASLR offset inference fallback not being

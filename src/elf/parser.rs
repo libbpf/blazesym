@@ -80,6 +80,7 @@ use super::types::SHN_XINDEX;
 use super::types::SHT_NOBITS;
 use super::types::SHT_REL;
 use super::types::SHT_RELA;
+use super::types::STT_NOTYPE;
 
 
 pub(crate) type StaticMem = &'static [u8];
@@ -143,6 +144,23 @@ fn symbol_name<'elf>(strtab: &'elf [u8], sym: &Elf64_Sym) -> Result<&'elf str> {
         .context("invalid symbol name")?;
 
     Ok(name)
+}
+
+/// Check whether the given symbol is a mapping symbol.
+///
+/// ARM (both 32 and 64 bit) and RISC-V toolchains emit untyped symbols
+/// with names starting with `$a`, `$d`, `$t`, or `$x` (e.g., `$x`,
+/// `$d.1`, or `$xrv64i2p1_m2p0`) to mark where code and data regions
+/// start. They do not name functions or variables.
+fn is_mapping_symbol(strtab: &[u8], sym: &ElfN_Sym<'_>) -> bool {
+    if sym.type_() != STT_NOTYPE {
+        return false
+    }
+
+    matches!(
+        strtab.get(sym.name() as usize..),
+        Some([b'$', b'a' | b'd' | b't' | b'x', ..])
+    )
 }
 
 /// The flavor of ELF symbol table that a lookup is served from.
@@ -409,7 +427,9 @@ impl<'elf> SymbolTableCache<'elf> {
                 .iter(0)
                 .enumerate()
                 // Filter out any symbols that we do not support.
-                .filter(|(_idx, sym)| sym.matches(SymType::Undefined))
+                .filter(|(_idx, sym)| {
+                    sym.matches(SymType::Undefined) && !is_mapping_symbol(&self.strs, sym)
+                })
                 .map(|(idx, _sym)| idx),
         );
 
@@ -1575,6 +1595,7 @@ mod tests {
     use super::*;
 
     use super::super::types::SHN_LORESERVE;
+    use super::super::types::STT_FUNC;
 
     use std::env::current_exe;
     #[cfg(feature = "nightly")]
@@ -2195,6 +2216,98 @@ mod tests {
 
         test(&syms, &by_addr_idx);
         test(&syms, &by_addr_idx[0..2]);
+    }
+
+    /// Check that mapping symbols are not reported as symbols.
+    #[test]
+    fn lookup_symbol_skipping_mapping_symbols() {
+        let strs = b"\x00inferFunctionSchemaFromFunctor\x00$x\x00";
+        let syms = ElfN_Syms::B64(Cow::Borrowed(&[
+            Elf64_Sym {
+                st_name: 0,
+                st_info: 0,
+                st_other: 0,
+                st_shndx: 0,
+                st_value: 0,
+                st_size: 0,
+            },
+            Elf64_Sym {
+                st_name: 0x20,
+                st_info: 0x0,
+                st_other: 0x0,
+                st_shndx: 0xd,
+                st_value: 0x14fec74,
+                st_size: 0x0,
+            },
+            Elf64_Sym {
+                st_name: 0x20,
+                st_info: 0x0,
+                st_other: 0x0,
+                st_shndx: 0xd,
+                st_value: 0x14fed94,
+                st_size: 0x0,
+            },
+            Elf64_Sym {
+                st_name: 0x20,
+                st_info: 0x0,
+                st_other: 0x0,
+                st_shndx: 0xd,
+                st_value: 0x14ff73c,
+                st_size: 0x0,
+            },
+            Elf64_Sym {
+                st_name: 0x1,
+                st_info: 0x22,
+                st_other: 0x0,
+                st_shndx: 0xd,
+                st_value: 0x14fec74,
+                st_size: 0x120,
+            },
+        ]));
+
+        let cache = SymbolTableCache::new(syms, Cow::Borrowed(strs.as_slice()));
+        let by_addr_idx = cache.ensure_by_addr_idx();
+        assert_eq!(by_addr_idx, [0, 4]);
+
+        let lookup = |addr| {
+            find_sym(
+                &cache.syms,
+                None,
+                by_addr_idx,
+                &cache.strs,
+                SymTab::Symtab,
+                addr,
+                SymType::Undefined,
+            )
+            .unwrap()
+        };
+
+        for addr in [0x14fec74, 0x14fed90] {
+            let sym = lookup(addr).unwrap();
+            assert_eq!(sym.name, "inferFunctionSchemaFromFunctor");
+            assert_eq!(sym.addr, 0x14fec74);
+        }
+
+        for addr in [0x14fed94, 0x14ff73c] {
+            assert_eq!(lookup(addr), None);
+        }
+
+        let is_mapping = |name: &str, type_| {
+            let strs = format!("\0{name}\0");
+            let sym = Elf64_Sym {
+                st_name: 1,
+                st_info: type_,
+                ..Default::default()
+            };
+            is_mapping_symbol(strs.as_bytes(), &ElfN_Sym::B64(Cow::Owned(sym)))
+        };
+
+        for name in ["$a", "$d", "$t", "$x", "$d.1", "$xrv64i2p1_m2p0"] {
+            assert!(is_mapping(name, STT_NOTYPE), "{name}");
+        }
+        assert!(!is_mapping("$x", STT_FUNC));
+        assert!(!is_mapping("$", STT_NOTYPE));
+        assert!(!is_mapping("x", STT_NOTYPE));
     }
 
     /// Check that we can properly read empty symbol tables, even if not
