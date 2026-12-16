@@ -14,16 +14,15 @@ use std::fs::remove_file;
 use std::fs::set_permissions;
 use std::fs::File;
 use std::io;
-use std::io::stdout;
 use std::io::Read as _;
 use std::io::Write as _;
-#[cfg(linux)]
-use std::os::fd::AsRawFd as _;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process;
 use std::ptr;
 use std::rc::Rc;
+#[cfg(linux)]
+use std::thread;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
@@ -2037,13 +2036,12 @@ fn symbolize_process_exited_perf_map() {
     symbolize_perf_map_impl(exited)
 }
 
-/// Unshare the namespaces described by `flags` and, in the new mount
-/// namespace, bind mount the directory at `tmp_path` over `/tmp`.
+/// Create a mount namespace and bind mount `tmp_path` over `/tmp` in it.
 ///
 /// This function is meant to be invoked from a `pre_exec` context.
 #[cfg(linux)]
-fn unshare_with_private_tmp(flags: libc::c_int, tmp_path: &Path) -> io::Result<()> {
-    let rc = unsafe { libc::unshare(libc::CLONE_NEWNS | flags) };
+fn unshare_with_private_tmp(tmp_path: &Path) -> io::Result<()> {
+    let rc = unsafe { libc::unshare(libc::CLONE_NEWNS) };
     if rc != 0 {
         return Err(io::Error::last_os_error());
     }
@@ -2099,7 +2097,7 @@ fn symbolize_process_perf_map_in_mount_namespace() {
     let tmp_path = tmp_dir.path().to_path_buf();
 
     let () = RemoteProcess::default()
-        .pre_exec(move || unshare_with_private_tmp(0, &tmp_path))
+        .pre_exec(move || unshare_with_private_tmp(&tmp_path))
         .exec(&test_block, |pid, _addr| {
             let addr = unnamed_vma_addr(pid);
             let () = fs::write(
@@ -2136,82 +2134,42 @@ fn symbolize_process_perf_map_in_pid_namespace() {
     let tmp_dir = tempdir().unwrap();
     let tmp_path = tmp_dir.path().to_path_buf();
 
-    let () = RemoteProcess::default()
-        .pre_exec(move || {
-            let () = unshare_with_private_tmp(libc::CLONE_NEWPID, &tmp_path)?;
+    // Unsharing a PID namespace places the calling thread's future
+    // children in it. Use a dedicated thread to scope that change.
+    let worker = thread::spawn(move || {
+        let rc = unsafe { libc::unshare(libc::CLONE_NEWPID) };
+        assert_eq!(
+            rc,
+            0,
+            "failed to unshare PID namespace: {}",
+            io::Error::last_os_error()
+        );
 
-            // Unsharing a PID namespace only moves *children* into it, so
-            // fork to get the process that we are after in there.
-            let pid = unsafe { libc::fork() };
-            match pid {
-                -1 => return Err(io::Error::last_os_error()),
-                0 => {
-                    // The child is PID 1 in the new namespace. Keep it
-                    // from writing its own PID to stdout, where it would
-                    // race with what we report below.
-                    let dev_null = File::options().write(true).open("/dev/null").unwrap();
-                    if unsafe { libc::dup2(dev_null.as_raw_fd(), libc::STDOUT_FILENO) } < 0 {
-                        return Err(io::Error::last_os_error());
-                    }
-                    // Carry on and let the binary be executed.
-                    return Ok(())
-                }
-                _ => (),
-            }
+        let () = RemoteProcess::default()
+            .pre_exec(move || unshare_with_private_tmp(&tmp_path))
+            .exec_with_pids(&test_block, |pid, reported_pid, _addr| {
+                assert_eq!(reported_pid, Pid::from(NS_TGID));
+                assert_ne!(pid, reported_pid);
 
-            // `Command` hands the spawned child to the caller only once
-            // the pipe used for reporting exec failures is closed, which
-            // normally happens implicitly on exec. We inherited a copy of
-            // it but are not going to exec, so close it (along with
-            // everything else we do not need) to unblock the spawn.
-            let rc = unsafe { libc::syscall(libc::SYS_close_range, 3, libc::c_uint::MAX, 0) };
-            if rc != 0 {
-                return Err(io::Error::last_os_error());
-            }
-
-            // Report the child's PID as seen by *us*, which is what the
-            // library will be addressing it by, along with a dummy
-            // (zero) address, to satisfy test harness requirements.
-            let mut report = [0u8; size_of::<u32>() + size_of::<Addr>()];
-            let () = report[..size_of::<u32>()].copy_from_slice(&(pid as u32).to_ne_bytes());
-            let mut stdout = stdout().lock();
-            let () = stdout.write_all(&report).unwrap();
-            let () = stdout.flush().unwrap();
-
-            // Stick around until the child is done, so that the harness
-            // sees the exit status it expects.
-            let mut status = 0;
-            if unsafe { libc::waitpid(pid, &mut status, 0) } < 0 {
-                return Err(io::Error::last_os_error());
-            }
-            let code = if libc::WIFEXITED(status) {
-                libc::WEXITSTATUS(status)
-            } else {
-                1
-            };
-            unsafe { libc::_exit(code) }
-        })
-        .exec(&test_block, |pid, _addr| {
-            let addr = unnamed_vma_addr(pid);
-            // The target created its perf map using the ID it sees itself
-            // as, which is not the one we know it by.
-            assert_ne!(pid, Pid::from(NS_TGID));
-            let () = fs::write(
-                tmp_dir.path().join(format!("perf-{NS_TGID}.map")),
-                format!("{addr:x} 1 jitted_function\n"),
-            )
-            .unwrap();
-
-            let src = Source::Process(Process::new(pid));
-            let symbolizer = Symbolizer::new();
-            let result = symbolizer
-                .symbolize_single(&src, Input::AbsAddr(addr))
-                .unwrap()
-                .into_sym()
+                let addr = unnamed_vma_addr(pid);
+                let () = fs::write(
+                    tmp_dir.path().join(format!("perf-{NS_TGID}.map")),
+                    format!("{addr:x} 1 jitted_function\n"),
+                )
                 .unwrap();
-            assert_eq!(result.name, "jitted_function");
-            assert_eq!(result.addr, addr);
-        });
+
+                let src = Source::Process(Process::new(pid));
+                let symbolizer = Symbolizer::new();
+                let result = symbolizer
+                    .symbolize_single(&src, Input::AbsAddr(addr))
+                    .unwrap()
+                    .into_sym()
+                    .unwrap();
+                assert_eq!(result.name, "jitted_function");
+                assert_eq!(result.addr, addr);
+            });
+    });
+    let () = worker.join().unwrap();
 }
 
 fn symbolize_permissionless_impl(pid: Pid, addr: Addr, _test_bin: &Path) {
