@@ -133,6 +133,18 @@ jobs:
           cargo build --lib
           cargo build --lib --features=bpf
           cargo build --package=blazesym-c --lib
+  # TODO: Remove once we go back to building directly on MacOS above.
+  build-macos:
+    name: Cross-compile [aarch64-apple-darwin]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - run: |
+          cargo build --locked --target aarch64-apple-darwin --release --lib --no-default-features
+          cargo check --locked --target aarch64-apple-darwin --lib --features=apk,breakpad,gsym,tracing
   build-minimum:
     name: Build using minimum versions of dependencies
     runs-on: ubuntu-latest
@@ -551,6 +563,7 @@ jobs:
     needs: [
       build,
       build-cross,
+      build-macos,
       build-minimum,
       nop-rebuilds,
       test-coverage,
