@@ -111,9 +111,18 @@ impl RemoteProcess {
     ///
     /// The binary is further more expected to block waiting for input
     /// and to stop once said input has been received.
-    pub fn exec<F, R>(mut self, bin: impl AsRef<OsStr>, f: F) -> R
+    pub fn exec<F, R>(self, bin: impl AsRef<OsStr>, f: F) -> R
     where
         F: FnOnce(Pid, Addr) -> R,
+    {
+        self.exec_with_pids(bin, |_, reported_pid, addr| f(reported_pid, addr))
+    }
+
+    /// Like [`Self::exec`], but also pass the PID as seen by the caller,
+    /// followed by the reported PID and address.
+    pub fn exec_with_pids<F, R>(mut self, bin: impl AsRef<OsStr>, f: F) -> R
+    where
+        F: FnOnce(Pid, Pid, Addr) -> R,
     {
         let mut cmd = Command::new(bin);
         cmd.args(self.args)
@@ -148,7 +157,7 @@ impl RemoteProcess {
             .expect("failed to read child address");
         let addr = Addr::from_ne_bytes(addr_buf);
 
-        let result = f(Pid::from(pid), addr);
+        let result = f(Pid::from(child.id()), Pid::from(pid), addr);
 
         // "Signal" the child to terminate gracefully.
         let () = child.stdin.as_ref().unwrap().write_all(&[0x04]).unwrap();
