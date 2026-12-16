@@ -10,6 +10,8 @@ Unreleased
     `reason`, `module`, and `addr` members
   - Report module and, if possible, normalized address of addresses in
     ELF files mapped into a process
+- Added support for symbolizing addresses in PLT entries as
+  `<symbol>@plt` on `x86_64` and AArch64
 
 
 0.2.8
