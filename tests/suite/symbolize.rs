@@ -2,6 +2,8 @@ use std::borrow::Cow;
 use std::cell::Cell;
 use std::env;
 use std::env::current_exe;
+#[cfg(linux)]
+use std::ffi::c_void;
 use std::ffi::CStr;
 use std::ffi::CString;
 use std::ffi::OsStr;
@@ -16,6 +18,10 @@ use std::fs::File;
 use std::io;
 use std::io::Read as _;
 use std::io::Write as _;
+#[cfg(linux)]
+use std::mem;
+#[cfg(linux)]
+use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process;
@@ -728,7 +734,14 @@ fn symbolize_elf_stripped() {
         .symbolize_single(&src, Input::VirtOffset(0x2000200))
         .unwrap();
 
-    assert_eq!(result, Symbolized::Unknown(Reason::MissingSyms));
+    assert_eq!(
+        result,
+        Symbolized::Unknown {
+            reason: Reason::MissingSyms,
+            module: None,
+            addr: None,
+        }
+    );
 }
 
 /// Check that a sizeless symbol from the dynamic symbol table is only
@@ -770,7 +783,14 @@ fn symbolize_elf_dynsym_sizeless() {
     let result = symbolizer
         .symbolize_single(&src, Input::VirtOffset(addr + 1))
         .unwrap();
-    assert_eq!(result, Symbolized::Unknown(Reason::MissingSyms));
+    assert_eq!(
+        result,
+        Symbolized::Unknown {
+            reason: Reason::MissingSyms,
+            module: None,
+            addr: None,
+        }
+    );
 }
 
 /// Make sure that we can symbolize data from a compressed
@@ -1385,6 +1405,61 @@ fn symbolize_process() {
     );
 }
 
+/// Check that the module and the address normalized to it get reported
+/// for an address in a process that could not be symbolized.
+#[cfg(linux)]
+#[test]
+fn symbolize_process_unknown_addr_module() {
+    let test_so = Path::new(&env!("CARGO_MANIFEST_DIR"))
+        .join("data")
+        .join("libtest-so-stripped.so");
+    let so_cstr = CString::new(test_so.as_os_str().as_bytes()).unwrap();
+    let handle = unsafe { libc::dlopen(so_cstr.as_ptr(), libc::RTLD_NOW) };
+    assert!(!handle.is_null());
+    defer!({
+        let rc = unsafe { libc::dlclose(handle) };
+        assert_eq!(rc, 0, "{}", io::Error::last_os_error());
+    });
+
+    let lookup_private = unsafe { libc::dlsym(handle, "lookup_private\0".as_ptr().cast()) };
+    assert!(!lookup_private.is_null());
+    // SAFETY: `lookup_private` is a function with this signature.
+    let lookup_private =
+        unsafe { mem::transmute::<*mut c_void, extern "C" fn() -> *mut c_void>(lookup_private) };
+    // `private_function` is a static function and has no symbol in the
+    // stripped shared object.
+    let addr = lookup_private() as Addr;
+
+    let src = Source::Process(Process::new(Pid::Slf));
+    let symbolizer = Symbolizer::new();
+    let result = symbolizer
+        .symbolize_single(&src, Input::AbsAddr(addr))
+        .unwrap();
+    let Symbolized::Unknown { module, addr, .. } = result else {
+        panic!("unexpected symbolization result: {result:?}");
+    };
+
+    let module = module.unwrap();
+    assert_eq!(
+        Path::new(&module).canonicalize().unwrap(),
+        test_so.canonicalize().unwrap()
+    );
+
+    // The reported address can be symbolized using the unstripped shared
+    // object.
+    let path = Path::new(&env!("CARGO_MANIFEST_DIR"))
+        .join("data")
+        .join("libtest-so.so");
+    let src = Source::Elf(Elf::new(path));
+    let sym = symbolizer
+        .symbolize_single(&src, Input::VirtOffset(addr.unwrap()))
+        .unwrap()
+        .into_sym()
+        .unwrap();
+    assert_eq!(sym.name, "private_function");
+    assert_eq!(sym.offset, 0);
+}
+
 /// Check that we can symbolize an address in a process using a binary
 /// located in a local mount namespace.
 #[cfg(linux)]
@@ -1653,7 +1728,7 @@ fn symbolize_process_exited_cached_perf_map() {
     let result = uncached
         .symbolize_single(&src, Input::AbsAddr(addr))
         .unwrap();
-    assert!(matches!(result, Symbolized::Unknown(..)), "{result:?}");
+    assert!(matches!(result, Symbolized::Unknown { .. }), "{result:?}");
 }
 
 /// Check that we can evict cached process data.
@@ -1908,7 +1983,7 @@ fn symbolize_with_empty_perf_map() {
     let result = symbolizer
         .symbolize_single(&src, Input::AbsAddr(heap.as_slice().as_ptr() as Addr))
         .unwrap();
-    assert!(matches!(result, Symbolized::Unknown(..)));
+    assert!(matches!(result, Symbolized::Unknown { .. }));
 }
 
 /// Symbolize the address range covered by a perf map entry and make sure

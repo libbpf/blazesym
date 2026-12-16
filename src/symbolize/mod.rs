@@ -518,19 +518,38 @@ pub enum Symbolized<'src> {
     Sym(Sym<'src>),
     /// The input address was not found and could not be symbolized.
     ///
-    /// The provided reason is a best guess, hinting at what ultimately
-    /// prevented the symbolization from being successful.
-    Unknown(Reason),
+    /// Reported are the reason why symbolization failed as well as best
+    /// effort contextual information about the address, if available.
+    Unknown {
+        /// The reason why symbolization failed.
+        ///
+        /// The provided reason is a best guess, hinting at what ultimately
+        /// prevented the symbolization from being successful.
+        reason: Reason,
+        /// The module containing the address, if known.
+        module: Option<Cow<'src, OsStr>>,
+        /// The address normalized to `module`, if known.
+        addr: Option<Addr>,
+    },
 }
 
 impl<'src> Symbolized<'src> {
+    #[inline]
+    pub(crate) fn unknown(reason: Reason) -> Self {
+        Self::Unknown {
+            reason,
+            module: None,
+            addr: None,
+        }
+    }
+
     /// Convert the object into a [`Sym`] reference, if the corresponding
     /// variant is active.
     #[inline]
     pub fn as_sym(&self) -> Option<&Sym<'src>> {
         match self {
             Self::Sym(sym) => Some(sym),
-            Self::Unknown(..) => None,
+            Self::Unknown { .. } => None,
         }
     }
 
@@ -540,7 +559,7 @@ impl<'src> Symbolized<'src> {
     pub fn into_sym(self) -> Option<Sym<'src>> {
         match self {
             Self::Sym(sym) => Some(sym),
-            Self::Unknown(..) => None,
+            Self::Unknown { .. } => None,
         }
     }
 }
@@ -705,7 +724,7 @@ mod tests {
     /// variant.
     #[test]
     fn symbolized_unknown_conversions() {
-        let symbolized = Symbolized::Unknown(Reason::UnknownAddr);
+        let symbolized = Symbolized::unknown(Reason::UnknownAddr);
         assert_eq!(symbolized.as_sym(), None);
         assert_eq!(symbolized.into_sym(), None);
     }

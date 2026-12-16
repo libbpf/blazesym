@@ -333,7 +333,7 @@ fn symbolize(symbolize: args::symbolize::Symbolize) -> Result<()> {
                     print_frame(&frame.name, None, frame.code_info.as_ref());
                 }
             }
-            symbolize::Symbolized::Unknown(..) => {
+            symbolize::Symbolized::Unknown { .. } => {
                 println!("{input_addr:#0ADDR_WIDTH$x}: <no-symbol>")
             }
         }
