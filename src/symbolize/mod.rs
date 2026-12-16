@@ -512,6 +512,28 @@ impl Display for Reason {
 }
 
 
+/// Information about an address that could not be symbolized.
+///
+/// Besides the reason why symbolization failed, best effort contextual
+/// information about the address is reported, if available. It may be
+/// reported in more cases in the future.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Unknown<'src> {
+    /// The reason why symbolization failed.
+    ///
+    /// The provided reason is a best guess, hinting at what ultimately
+    /// prevented the symbolization from being successful.
+    pub reason: Reason,
+    /// The module containing the address, if known.
+    pub module: Option<Cow<'src, OsStr>>,
+    /// The address normalized to `module`, if known.
+    pub addr: Option<Addr>,
+    /// The struct is non-exhaustive and open to extension.
+    #[doc(hidden)]
+    pub _non_exhaustive: (),
+}
+
+
 /// An enumeration used as reporting vehicle for address symbolization.
 // We keep this enum as exhaustive because additions to it, should they occur,
 // are expected to be backwards-compatibility breaking.
@@ -520,13 +542,22 @@ pub enum Symbolized<'src> {
     /// The input address was symbolized as the provided symbol.
     Sym(Sym<'src>),
     /// The input address was not found and could not be symbolized.
-    ///
-    /// The provided reason is a best guess, hinting at what ultimately
-    /// prevented the symbolization from being successful.
-    Unknown(Reason),
+    Unknown(Unknown<'src>),
 }
 
 impl<'src> Symbolized<'src> {
+    /// Create a [`Symbolized::Unknown`] object for the given reason,
+    /// without any contextual information.
+    #[inline]
+    pub(crate) fn unknown(reason: Reason) -> Self {
+        Self::Unknown(Unknown {
+            reason,
+            module: None,
+            addr: None,
+            _non_exhaustive: (),
+        })
+    }
+
     /// Convert the object into a [`Sym`] reference, if the corresponding
     /// variant is active.
     #[inline]
@@ -708,7 +739,7 @@ mod tests {
     /// variant.
     #[test]
     fn symbolized_unknown_conversions() {
-        let symbolized = Symbolized::Unknown(Reason::UnknownAddr);
+        let symbolized = Symbolized::unknown(Reason::UnknownAddr);
         assert_eq!(symbolized.as_sym(), None);
         assert_eq!(symbolized.into_sym(), None);
     }

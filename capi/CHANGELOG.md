@@ -1,3 +1,9 @@
+Unreleased
+----------
+- Report best effort contextual information in `blaze_sym::module` and
+  `blaze_sym::addr` on symbolization error
+
+
 0.1.12
 ------
 - Bumped maximum supported `blazesym` dependency to `0.2.8`
