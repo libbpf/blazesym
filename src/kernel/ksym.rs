@@ -89,15 +89,6 @@ impl Ksym {
         }
     }
 
-    #[cfg(test)]
-    fn as_kfunc(&self) -> Option<&Kfunc> {
-        match self {
-            Self::Kfunc(kfunc) => Some(kfunc),
-            #[cfg(feature = "bpf")]
-            _ => None,
-        }
-    }
-
     #[cfg(all(test, feature = "bpf"))]
     fn as_bpf_prog(&self) -> Option<&BpfProg> {
         match self {
@@ -391,12 +382,39 @@ ffffffffc212d000 t ftrace_trampoline    [__builtin__ftrace]
 
         let resolver =
             KsymResolver::load_from_reader(&mut kallsyms.as_slice(), Path::new("<dummy>")).unwrap();
-        assert_eq!(resolver.syms.len(), 5);
 
-        // Spot-check some of the parsed symbols for sanity.
-        let ksym = resolver.syms[2].as_kfunc().unwrap();
-        assert_eq!(&*ksym.name, "fuse_dev_init");
-        assert_eq!(ksym.addr, 0xffffffffc0279010);
+        #[rustfmt::skip]
+        let expected = [
+            (0xffffffffc003b960, "bpf_prog_7cc47bbf07148bfe_hid_tail_call"),
+            (0xffffffffc003e9c8, "bpf_prog_30304e82b4033ea3_kprobe__cap_capable"),
+            (0xffffffffc0279010, "fuse_dev_init"),
+            (0xffffffffc02791d0, "fuse_ctl_init"),
+            (0xffffffffc212d000, "ftrace_trampoline"),
+        ];
+
+        let symbolized = resolver
+            .syms
+            .iter()
+            .map(|sym| {
+                let sym = resolver
+                    .find_sym(sym.addr(), &FindSymOpts::Basic)
+                    .unwrap()
+                    .unwrap();
+                (sym.addr, sym.name)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(symbolized.as_slice(), expected.as_slice());
+
+        let inspected = resolver
+            .syms
+            .iter()
+            .map(|sym| {
+                let info = SymInfo::try_from(sym).unwrap();
+                (info.addr, info.name)
+            })
+            .collect::<Vec<_>>();
+        let expected = expected.map(|(addr, name)| (addr, Cow::Borrowed(name)));
+        assert_eq!(inspected.as_slice(), expected.as_slice());
 
         #[cfg(feature = "bpf")]
         {
@@ -409,12 +427,6 @@ ffffffffc212d000 t ftrace_trampoline    [__builtin__ftrace]
                 prog.tag(),
                 BpfTag::from([0x30, 0x30, 0x4e, 0x82, 0xb4, 0x03, 0x3e, 0xa3])
             );
-        }
-        #[cfg(not(feature = "bpf"))]
-        {
-            let ksym = resolver.syms[1].as_kfunc().unwrap();
-            assert_eq!(&*ksym.name, "bpf_prog_30304e82b4033ea3_kprobe__cap_capable");
-            assert_eq!(ksym.addr, 0xffffffffc003e9c8);
         }
     }
 
