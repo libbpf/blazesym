@@ -172,7 +172,7 @@ jobs:
     steps:
     - name: Install development dependencies
       run: |
-        sudo apt-get update
+        sudo apt-get update -o Acquire::Languages=none
         sudo apt-get install --yes --no-install-recommends libelf-dev zlib1g-dev
     - uses: actions/checkout@v7
     - uses: dtolnay/rust-toolchain@stable
@@ -195,7 +195,7 @@ jobs:
     steps:
     - name: Install development dependencies
       run: |
-        sudo apt-get update
+        sudo apt-get update -o Acquire::Languages=none
         sudo apt-get install --yes --no-install-recommends dwz libelf-dev zlib1g-dev
     - uses: actions/checkout@v7
     - uses: d-e-s-o/build-linux@a2c2581c6b44879b6070699618be648480a122c5
@@ -278,7 +278,7 @@ jobs:
     steps:
     - name: Install development dependencies
       run: |
-        sudo apt-get update
+        sudo apt-get update -o Acquire::Languages=none
         sudo apt-get install --yes --no-install-recommends libelf-dev zlib1g-dev
     - uses: actions/checkout@v7
     - uses: dtolnay/rust-toolchain@stable
@@ -322,7 +322,7 @@ jobs:
     steps:
     - name: Install development dependencies
       run: |
-        sudo apt-get update
+        sudo apt-get update -o Acquire::Languages=none
         sudo apt-get install --yes --no-install-recommends libelf-dev zlib1g-dev
     - uses: actions/checkout@v7
     - uses: dtolnay/rust-toolchain@master
@@ -354,7 +354,7 @@ jobs:
     steps:
     - name: Install development dependencies
       run: |
-        sudo apt-get update
+        sudo apt-get update -o Acquire::Languages=none
         sudo apt-get install --yes --no-install-recommends libelf-dev zlib1g-dev liblzma-dev
     - uses: actions/checkout@v7
     - uses: dtolnay/rust-toolchain@stable
@@ -378,7 +378,7 @@ jobs:
     steps:
     - name: Install development dependencies
       run: |
-        sudo apt-get update
+        sudo apt-get update -o Acquire::Languages=none
         sudo apt-get install --yes --no-install-recommends libelf-dev zlib1g-dev
     - uses: actions/checkout@v7
     - uses: dtolnay/rust-toolchain@master
@@ -404,7 +404,7 @@ jobs:
     steps:
     - name: Install development dependencies
       run: |
-        sudo apt-get update
+        sudo apt-get update -o Acquire::Languages=none
         sudo apt-get install --yes --no-install-recommends gcc-multilib libelf-dev zlib1g-dev
     - uses: actions/checkout@v7
     - uses: dtolnay/rust-toolchain@stable
@@ -416,7 +416,7 @@ jobs:
     - name: Install 32bit development dependencies
       run: |
         sudo dpkg --add-architecture i386
-        sudo apt-get update
+        sudo apt-get update -o Acquire::Languages=none
         sudo apt-get install --yes --no-install-recommends libelf-dev:i386 zlib1g-dev:i386
     - name: Test 32bit ELF files
       run: cargo test --package=blazesym --target i686-unknown-linux-gnu --lib --test=integration --features=test -- ':bit32:'
@@ -432,7 +432,7 @@ jobs:
     steps:
     - name: Install development dependencies
       run: |
-        sudo apt-get update
+        sudo apt-get update -o Acquire::Languages=none
         sudo apt-get install --yes --no-install-recommends libelf-dev zlib1g-dev
     - uses: actions/checkout@v7
     - uses: dtolnay/rust-toolchain@stable
@@ -463,7 +463,7 @@ jobs:
     steps:
     - name: Install development dependencies
       run: |
-        sudo apt-get update
+        sudo apt-get update -o Acquire::Languages=none
         sudo apt-get install --yes --no-install-recommends dwz libelf-dev zlib1g-dev
     - uses: actions/checkout@v7
     - uses: dtolnay/rust-toolchain@master
@@ -490,7 +490,7 @@ jobs:
     steps:
       - name: Install development dependencies
         run: |
-          sudo apt-get update
+          sudo apt-get update -o Acquire::Languages=none
           sudo apt-get install --yes --no-install-recommends libelf-dev zlib1g-dev
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -528,7 +528,7 @@ jobs:
     steps:
       - name: Install development dependencies
         run: |
-          sudo apt-get update
+          sudo apt-get update -o Acquire::Languages=none
           sudo apt-get install --yes --no-install-recommends libelf-dev zlib1g-dev
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
