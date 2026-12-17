@@ -420,11 +420,10 @@ jobs:
         sudo apt-get install --yes --no-install-recommends libelf-dev:i386 zlib1g-dev:i386
     - name: Test 32bit ELF files
       run: cargo test --package=blazesym --target i686-unknown-linux-gnu --lib --test=integration --features=test -- ':bit32:'
-    - name: Install development dependencies
-      run: |
-        sudo apt-get remove libllvm18
-        sudo apt-get install --yes --no-install-recommends libclang1-18:i386
-    - run: cargo test --package=blazesym-c --target i686-unknown-linux-gnu
+    - name: Check 32bit C header for padding
+      run: gcc -m32 -Wpadded -Werror=padded -fsyntax-only -x c capi/include/blazesym.h
+    - name: Test 32bit C API
+      run: cargo test --package=blazesym-c --target i686-unknown-linux-gnu
   test-examples:
     name: Test examples
     runs-on: ubuntu-24.04
