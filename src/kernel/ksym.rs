@@ -615,6 +615,7 @@ ffffffffc212d000 t ftrace_trampoline    [__builtin__ftrace]
             .join("data")
             .join("kallsyms");
         let kallsyms = read(&path).unwrap();
+        b.bytes = kallsyms.len() as u64;
 
         let () = b.iter(|| {
             let _resolver = black_box(
