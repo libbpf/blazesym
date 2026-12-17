@@ -101,6 +101,7 @@ mod tests {
 
     /// Check that our C types don't have any padding bytes.
     #[test]
+    #[ignore = "requires libclang"]
     fn no_padding_bytes() {
         let header = Path::new(&env!("CARGO_MANIFEST_DIR"))
             .join("include")
