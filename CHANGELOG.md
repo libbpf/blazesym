@@ -1,3 +1,8 @@
+Unreleased
+----------
+- Fill `Sym::module` member for kallsyms kernel symbols
+
+
 0.2.8
 -----
 - Fixed `_stext` symbol based KASLR offset inference fallback not being
