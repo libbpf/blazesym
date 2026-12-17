@@ -404,8 +404,10 @@ jobs:
     steps:
     - name: Install development dependencies
       run: |
+        sudo dpkg --add-architecture i386
         sudo apt-get update -o Acquire::Languages=none
-        sudo apt-get install --yes --no-install-recommends gcc-multilib libelf-dev zlib1g-dev
+        sudo apt-get install --yes --no-install-recommends \
+          gcc-multilib libelf-dev libelf-dev:i386 zlib1g-dev zlib1g-dev:i386
     - uses: actions/checkout@v7
     - uses: dtolnay/rust-toolchain@stable
       with:
@@ -413,11 +415,6 @@ jobs:
     - uses: Swatinem/rust-cache@v2
       with:
         save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
-    - name: Install 32bit development dependencies
-      run: |
-        sudo dpkg --add-architecture i386
-        sudo apt-get update -o Acquire::Languages=none
-        sudo apt-get install --yes --no-install-recommends libelf-dev:i386 zlib1g-dev:i386
     - name: Test 32bit ELF files
       run: cargo test --package=blazesym --target i686-unknown-linux-gnu --lib --test=integration --features=test -- ':bit32:'
     - name: Check 32bit C header for padding
