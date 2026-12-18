@@ -4,6 +4,12 @@ Unreleased
   reported as symbols
 - Fixed ELF symbols without a size being reported for addresses outside
   of the section they are defined in
+- Added support for reporting best effort contextual information for
+  addresses that could not be symbolized
+  - Changed `symbolize::Symbolized::Unknown` to a struct variant with
+    `reason`, `module`, and `addr` members
+  - Report module and, if possible, normalized address of addresses in
+    ELF files mapped into a process
 
 
 0.2.8
