@@ -22,6 +22,7 @@ use std::str;
 
 use crate::elf::types::ElfNSlice;
 use crate::elf::types::Has32BitTy;
+use crate::insert_map::InsertMap;
 use crate::inspect::FindAddrOpts;
 use crate::inspect::ForEachFn;
 use crate::inspect::SymInfo;
@@ -43,6 +44,9 @@ use crate::IntoError as _;
 use crate::Result;
 use crate::SymType;
 
+use super::plt::decode_plt_entry;
+use super::plt::probe_plt_entry_size;
+use super::plt::PLT_SUFFIX;
 use super::relocations::RelocationMap;
 use super::relocations::SectionRelocations;
 use super::types::Elf32_Chdr;
@@ -72,6 +76,7 @@ use super::types::ELFCOMPRESS_ZSTD;
 use super::types::EM_AARCH64;
 use super::types::EM_ARM;
 use super::types::EM_RISCV;
+use super::types::EM_X86_64;
 use super::types::ET_REL;
 use super::types::PN_XNUM;
 use super::types::PT_LOAD;
@@ -543,6 +548,22 @@ impl<'elf> SymbolTableCache<'elf> {
 }
 
 
+/// A section containing PLT entries.
+#[derive(Debug)]
+struct PltSection {
+    /// The index of the section.
+    idx: usize,
+    /// The address of the section.
+    addr: Addr,
+    /// The size of the section.
+    size: u64,
+    /// The size of the header preceding the first entry.
+    hdr_size: u64,
+    /// The size of each entry.
+    entry_size: u64,
+}
+
+
 struct Cache<'elf, B> {
     /// The backend being used for reading ELF data.
     backend: B,
@@ -561,6 +582,14 @@ struct Cache<'elf, B> {
     section_data: OnceCell<Box<[OnceCell<Cow<'elf, [u8]>>]>>,
     /// The cached section relocations.
     section_relocs: OnceCell<SectionRelocations>,
+    /// The cached sections containing PLT entries.
+    plt_sections: OnceCell<Box<[PltSection]>>,
+    /// The GOT slots used by PLT entries along with the indices of the
+    /// dynamic symbols they get filled with, sorted by slot address.
+    plt_slots: OnceCell<Box<[(Addr, usize)]>>,
+    /// The cached names of PLT entries, keyed by entry address, or
+    /// `None` if no name could be determined for the entry.
+    plt_names: InsertMap<Addr, Option<Box<str>>>,
 }
 
 impl<'elf, B> Cache<'elf, B>
@@ -579,6 +608,9 @@ where
             dynsym: OnceCell::new(),
             section_data: OnceCell::new(),
             section_relocs: OnceCell::new(),
+            plt_sections: OnceCell::new(),
+            plt_slots: OnceCell::new(),
+            plt_names: InsertMap::new(),
         }
     }
 
@@ -1103,6 +1135,132 @@ where
         self.section_relocs
             .get_or_try_init_(|| self.parse_section_relocs())
     }
+
+    fn parse_plt_sections(&self) -> Result<Box<[PltSection]>> {
+        let ehdr = self.ensure_ehdr()?;
+        let machine = ehdr.ehdr.machine();
+
+        let mut sections = Vec::new();
+        for idx in 1..ehdr.shnum {
+            // The size of the header is not recorded anywhere and fixed
+            // for a given architecture and section.
+            let hdr_size = match (machine, self.section_name(idx)?) {
+                (EM_X86_64, ".plt") => 16,
+                (EM_X86_64, ".plt.sec") => 0,
+                (EM_AARCH64, ".plt") => 32,
+                _ => continue,
+            };
+            let shdr = self.section_hdr(idx)?;
+            if shdr.type_() == SHT_NOBITS {
+                continue
+            }
+
+            let entry_size = match shdr.entsize() {
+                0 => {
+                    let data = self.section_data(idx)?;
+                    match probe_plt_entry_size(machine, shdr.addr(), data, hdr_size) {
+                        Some(size) => size,
+                        None => continue,
+                    }
+                }
+                size => size,
+            };
+
+            let () = sections.push(PltSection {
+                idx,
+                addr: shdr.addr(),
+                size: shdr.size(),
+                hdr_size,
+                entry_size,
+            });
+        }
+        Ok(sections.into_boxed_slice())
+    }
+
+    fn ensure_plt_slots(&self) -> Result<&[(Addr, usize)]> {
+        let slots = self.plt_slots.get_or_try_init_(|| -> Result<_> {
+            let relas = match self.find_section(".rela.plt")? {
+                Some(idx) if self.section_hdr(idx)?.type_() == SHT_RELA => {
+                    self.parse_relas_for_idx(idx)?
+                }
+                _ => return Ok(Box::default()),
+            };
+            let mut slots = relas
+                .iter(0)
+                .map(|rela| rela.to_64bit())
+                .filter(|rela| rela.sym() != 0)
+                .map(|rela| (rela.r_offset, rela.sym() as usize))
+                .collect::<Box<[_]>>();
+            let () = slots.sort_unstable_by_key(|(slot, _sym_idx)| *slot);
+            Ok(slots)
+        })?;
+        Ok(slots)
+    }
+
+    /// Find the index of the dynamic symbol whose address the GOT slot
+    /// at `slot` gets filled with.
+    fn find_got_slot_sym(&self, slot: Addr) -> Result<Option<usize>> {
+        let slots = self.ensure_plt_slots()?;
+        let sym_idx = slots
+            .binary_search_by_key(&slot, |(slot, _sym_idx)| *slot)
+            .ok()
+            .map(|idx| slots[idx].1);
+        Ok(sym_idx)
+    }
+
+    /// Determine the name of the PLT entry at `entry_addr`, located at
+    /// `entry_offset` in the given PLT section.
+    fn plt_entry_name(
+        &self,
+        sec: &PltSection,
+        entry_addr: Addr,
+        entry_offset: u64,
+    ) -> Result<Option<Box<str>>> {
+        let machine = self.ensure_ehdr()?.ehdr.machine();
+        let data = self.section_data(sec.idx)?;
+        let slot = usize::try_from(entry_offset)
+            .ok()
+            .and_then(|offset| data.get(offset..))
+            .and_then(|data| decode_plt_entry(machine, entry_addr, data));
+        let Some(slot) = slot else { return Ok(None) };
+        let Some(sym_idx) = self.find_got_slot_sym(slot)? else {
+            return Ok(None)
+        };
+
+        let dynsym = self.ensure_dynsym_cache()?;
+        let sym = dynsym
+            .syms
+            .get(sym_idx)
+            .ok_or_invalid_input(|| format!("ELF symbol index ({sym_idx}) out of bounds"))?;
+        let name = symbol_name(&dynsym.strs, &sym.to_64bit())?;
+        Ok(Some(format!("{name}{PLT_SUFFIX}").into_boxed_str()))
+    }
+
+    /// Find the PLT entry containing `addr`, reporting its address,
+    /// size, and name.
+    fn find_plt_entry(&self, addr: Addr) -> Result<Option<(Addr, u64, &str)>> {
+        let sections = self
+            .plt_sections
+            .get_or_try_init_(|| self.parse_plt_sections())?;
+        let sec = sections.iter().find(|sec| {
+            addr.checked_sub(sec.addr)
+                .is_some_and(|offset| offset < sec.size)
+        });
+        let Some(sec) = sec else { return Ok(None) };
+
+        let Some(offset) = (addr - sec.addr).checked_sub(sec.hdr_size) else {
+            return Ok(None)
+        };
+        let entry_offset = sec.hdr_size + offset / sec.entry_size * sec.entry_size;
+        let entry_addr = sec.addr + entry_offset;
+
+        let name = self.plt_names.get_or_try_insert(entry_addr, || {
+            self.plt_entry_name(sec, entry_addr, entry_offset)
+        })?;
+        Ok(name
+            .as_deref()
+            .map(|name| (entry_addr, sec.entry_size, name)))
+    }
 }
 
 impl<B> Debug for Cache<'_, B> {
@@ -1607,6 +1765,20 @@ where
             return Ok(Ok(sym))
         }
 
+        if let Some((entry_addr, size, name)) = self.cache.find_plt_entry(addr)? {
+            let sym = ResolvedSym {
+                name,
+                module: self.module.as_deref(),
+                addr: entry_addr,
+                size: Some(usize::try_from(size).unwrap_or(usize::MAX)),
+                lang: SrcLang::Unknown,
+                code_info: None,
+                inlined: Box::new([]),
+                _non_exhaustive: (),
+            };
+            return Ok(Ok(sym))
+        }
+
         // At this point we haven't found a symbol for the given
         // address. The emptiness of `dynsym` has no bearing on the
         // reason we report -- for all intents and purposes it is either
@@ -1641,6 +1813,7 @@ mod tests {
     use super::super::types::SHN_LORESERVE;
     use super::super::types::STT_FUNC;
 
+    use std::collections::HashSet;
     use std::env::current_exe;
     #[cfg(feature = "nightly")]
     use std::hint::black_box;
@@ -2406,6 +2579,37 @@ mod tests {
         }
     }
 
+    /// Check that we can symbolize addresses inside of PLT entries.
+    #[test]
+    fn lookup_plt_entry() {
+        let path = Path::new(&env!("CARGO_MANIFEST_DIR"))
+            .join("data")
+            .join("libtest-so.so");
+        let parser = ElfParser::open(&path).unwrap();
+        let shdrs = parser.section_headers().unwrap();
+
+        let mut names = HashSet::new();
+        for section in [".plt", ".plt.sec"] {
+            let Some(idx) = parser.find_section(section).unwrap() else {
+                continue
+            };
+            let shdr = shdrs.get(idx).unwrap();
+
+            for addr in (shdr.addr()..shdr.addr() + shdr.size()).step_by(4) {
+                if let Ok(sym) = parser.find_sym(addr, &FindSymOpts::Basic).unwrap() {
+                    assert!(sym.name.ends_with("@plt"), "{}", sym.name);
+                    assert!(addr - sym.addr < sym.size.unwrap() as Addr);
+                    let _inserted = names.insert(sym.name.to_string());
+                }
+            }
+        }
+
+        // `libtest-so.so` calls these functions in shared libraries.
+        for name in ["read@plt", "strerror@plt"] {
+            assert!(names.contains(name), "{names:?}");
+        }
+    }
+
     /// Check that we can properly read empty symbol tables, even if not
     /// correctly aligned, as long as it is empty.
     #[test]
@@ -2487,6 +2691,9 @@ mod tests {
             dynsym: OnceCell::new(),
             section_data: OnceCell::new(),
             section_relocs: OnceCell::new(),
+            plt_sections: OnceCell::new(),
+            plt_slots: OnceCell::new(),
+            plt_names: InsertMap::new(),
         };
 
         assert_eq!(cache.find_section(".symtab").unwrap(), Some(2));
@@ -2598,6 +2805,9 @@ mod tests {
             dynsym: OnceCell::new(),
             section_data: OnceCell::from(vec![OnceCell::new(), OnceCell::new()].into_boxed_slice()),
             section_relocs: OnceCell::new(),
+            plt_sections: OnceCell::new(),
+            plt_slots: OnceCell::new(),
+            plt_names: InsertMap::new(),
         };
 
         let new_data = cache.section_data(1).unwrap();
