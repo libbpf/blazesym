@@ -257,7 +257,7 @@ jobs:
         EOF
         chmod a+x main.sh
     - name: Test and gather coverage
-      uses: d-e-s-o/vmsh@16b579ff194cbb3a83c22379ede2be20038a370d
+      uses: d-e-s-o/vmsh@97a60f204af905b1c19d45226174cb94dec61e27
     - run: |
         vmsh --cpus=$(nproc) --memory=8192 --kernel ${{ steps.build.outputs.build-dir }}/boot/vmlinux-6.18.0 --no-uid-map --env=HOME --env=PATH -- sh -c 'cd ${{ github.workspace }} && ./main.sh'
     - name: Upload code coverage results
