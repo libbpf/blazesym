@@ -50,13 +50,20 @@ zstd = ["blazesym/zstd"]
 generate-c-header = ["dep:cbindgen", "dep:which"]
 
 # cargo-c configuration:
-# skip header generation
+# Skip header generation
 [package.metadata.capi.header]
 generation = false
 subdirectory = false
-# use the existing header for installation
+# Use the existing header for installation
 [package.metadata.capi.install.include]
 asset = [{ from="include/blazesym.h" }]
+
+# Keep the C library and pkg-config versions in sync.
+[package.metadata.capi.library]
+version = "0.1.12"
+
+[package.metadata.capi.pkg_config]
+version = "0.1.12"
 
 [[bench]]
 name = "capi"
