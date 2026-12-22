@@ -10,9 +10,11 @@ blazesym-c
 **blazesym-c** provides C language bindings for the [**blazesym**][blazesym]
 library.
 
-Please note that this library adheres to Cargo's [semantic versioning
-rules][cargo-semver]. While it is likely that the ABI is sufficiently
-flexible to cover incompatible versions, you do so at your own risk.
+The Rust crate version follows Cargo's [semantic versioning rules][cargo-semver]
+for the Rust API. The C interface has a separate version:
+`package.metadata.capi.library.version` in
+[Cargo.toml](Cargo.toml) defines the authoritative C ABI version and the
+shared library's SONAME (or other platform equivalent) derives from that.
 
 ## Build & Use
 **blazesym-c** requires a standard Rust toolchain and can be built using
