@@ -9,6 +9,8 @@ Unreleased
   addresses that could not be symbolized
   - Changed `symbolize::Symbolized::Unknown` variant to wrap new
     `symbolize::Unknown` type with `reason`, `module`, and `addr` members
+- Added support for symbolizing addresses in PLT entries as
+  `<symbol>@plt` on `x86_64` and AArch64
 
 
 0.2.8
