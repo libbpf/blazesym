@@ -41,5 +41,18 @@ A detailed [documentation of the C API](https://docs.rs/blazesym-c/latest/)
 is available as part of the Rust documentation or can be generated locally from
 the current repository snapshot using `cargo doc`.
 
+### Packaging with cargo-c
+
+With [cargo-c] installed, run this command from the repository root to
+stage an installation under `stage/`.
+
+```sh
+cargo cinstall --package blazesym-c --prefix /usr --destdir "$PWD/stage"
+```
+
+The staged install includes `blazesym.h`, the static and shared libraries,
+and `blazesym_c.pc` for `pkg-config`.
+
 [blazesym]: https://crates.io/crates/blazesym
+[cargo-c]: https://github.com/lu-zero/cargo-c
 [cargo-semver]: https://doc.rust-lang.org/cargo/reference/resolver.html#semver-compatibility
