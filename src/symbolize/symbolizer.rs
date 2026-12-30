@@ -24,6 +24,7 @@ use crate::elf::ElfResolverData;
 use crate::elf::StaticMem;
 #[cfg(feature = "dwarf")]
 use crate::elf::DEFAULT_DEBUG_DIRS;
+use crate::elf::PLT_SUFFIX;
 use crate::file_cache::FileCache;
 #[cfg(feature = "gsym")]
 use crate::gsym::GsymResolver;
@@ -160,6 +161,18 @@ fn maybe_demangle(symbol: Cow<'_, str>, language: SrcLang, demangle: bool) -> Co
     }
 }
 
+/// Demangle the provided symbol name if asked for and possible, keeping
+/// the suffix of a PLT entry's name intact.
+fn maybe_demangle_sym_name(name: &str, language: SrcLang, demangle: bool) -> Cow<'_, str> {
+    match name.strip_suffix(PLT_SUFFIX) {
+        Some(sym_name) => match maybe_demangle(Cow::Borrowed(sym_name), language, demangle) {
+            Cow::Owned(sym_name) => Cow::Owned(format!("{sym_name}{PLT_SUFFIX}")),
+            Cow::Borrowed(..) => Cow::Borrowed(name),
+        },
+        None => maybe_demangle(Cow::Borrowed(name), language, demangle),
+    }
+}
+
 
 /// Symbolize an address using the provided [`Resolver`].
 pub(crate) fn symbolize_with_resolver<'slf>(
@@ -188,7 +201,7 @@ pub(crate) fn symbolize_with_resolver<'slf>(
         });
 
         let sym = Sym {
-            name: maybe_demangle(Cow::Borrowed(name), lang, demangle),
+            name: maybe_demangle_sym_name(name, lang, demangle),
             module: module.map(Cow::Borrowed),
             addr: sym_addr,
             offset: (addr - sym_addr) as usize,
@@ -1637,6 +1650,12 @@ mod tests {
             name,
             "std::basic_ostream<char, std::char_traits<char> >& std::operator<< <std::char_traits<char> >(std::basic_ostream<char, std::char_traits<char> >&, char const*)"
         );
+
+        let name = maybe_demangle_sym_name("_Znwm@plt", SrcLang::Unknown, true);
+        assert_eq!(name, "operator new(unsigned long)@plt");
+
+        let name = maybe_demangle_sym_name("read@plt", SrcLang::Unknown, true);
+        assert_eq!(name, "read@plt");
     }
 
     /// Make sure that we error out as expected on certain input

@@ -573,6 +573,15 @@ impl Symbolize for DwarfResolver {
             let parser = self.linkee_parser.as_ref().unwrap_or(&self.parser).deref();
             match parser.find_sym(addr, opts)? {
                 Ok(sym) => sym,
+                // A separate debug file does not contain any code and so
+                // cannot be used to symbolize addresses in PLT entries,
+                // for example. Check the original file for those.
+                Err(reason) if self.linkee_parser.is_some() => {
+                    match self.parser.find_sym(addr, opts)? {
+                        Ok(sym) => sym,
+                        Err(_reason) => return Ok(Err(reason)),
+                    }
+                }
                 Err(reason) => return Ok(Err(reason)),
             }
         };
@@ -755,6 +764,7 @@ impl<'dwarf> Units<'dwarf> {
 mod tests {
     use super::*;
 
+    use std::collections::HashSet;
     use std::env::current_exe;
     use std::ffi::OsStr;
     use std::ops::ControlFlow;
@@ -822,6 +832,34 @@ mod tests {
             resolver.linkee_parser.as_ref().unwrap().module(),
             Some(linkee_path.as_os_str())
         );
+    }
+
+    /// Check that addresses in PLT entries get symbolized when debug
+    /// information is read from a separate file.
+    #[test]
+    fn lookup_plt_entry_with_debug_link() {
+        let path = Path::new(&env!("CARGO_MANIFEST_DIR"))
+            .join("data")
+            .join("libtest-so-stripped-with-link.so");
+        let resolver = DwarfResolver::open(&path).unwrap();
+        assert!(resolver.linkee_parser.is_some());
+
+        let shdrs = resolver.parser.section_headers().unwrap();
+        let mut names = HashSet::new();
+        for section in [".plt", ".plt.sec"] {
+            let Some(idx) = resolver.parser.find_section(section).unwrap() else {
+                continue
+            };
+            let shdr = shdrs.get(idx).unwrap();
+
+            for addr in shdr.addr()..shdr.addr() + shdr.size() {
+                if let Ok(sym) = resolver.find_sym(addr, &FindSymOpts::Basic).unwrap() {
+                    let _inserted = names.insert(sym.name.to_string());
+                }
+            }
+        }
+
+        assert!(names.contains("read@plt"), "{names:?}");
     }
 
     /// Check that we can discover DWARF packages as expected.
